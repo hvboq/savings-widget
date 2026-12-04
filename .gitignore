@@ -1,0 +1,23 @@
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
+*.iml
+
+# Android / Gradle
+.gradle/
+.kotlin/
+build/
+local.properties
+captures/
+*.jks
+*.keystore
+
+# iOS / Xcode — 프로젝트와 Info.plist·entitlements는 ios/project.yml에서 XcodeGen이 생성한다.
+ios/*.xcodeproj/
+ios/App/Info.plist
+ios/Widget/Info.plist
+ios/**/*.entitlements
+DerivedData/
+xcuserdata/
+*.xcuserstate

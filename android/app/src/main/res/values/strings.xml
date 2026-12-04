@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">적금 위젯</string>
+    <string name="widget_name">적금</string>
+    <string name="widget_description">적금의 현재 금액과 진행률, 만기까지 남은 날을 보여줘요</string>
+    <string name="widget_config_title">위젯에 표시할 적금</string>
+</resources>
