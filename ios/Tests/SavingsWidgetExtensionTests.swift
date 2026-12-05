@@ -1,0 +1,183 @@
+import XCTest
+@testable import SavingsWidget
+
+final class SavingsWidgetExtensionTests: XCTestCase {
+    private let today = CalendarDate(2026, 12, 4)
+    private let first = Savings(id: "first", name: "청년 적금", startDate: CalendarDate(2026, 1, 10),
+                                maturityDate: CalendarDate(2027, 1, 10), currentAmount: 11_000_000,
+                                currentAmountDate: CalendarDate(2026, 12, 4), monthlyAmount: 1_000_000,
+                                finalAmount: 12_300_000, interestRate: 4.5)
+
+    func testSelectionResolvesIDAndFallsBackToStoredOrder() {
+        var second = first
+        second.id = "second"
+        let items = [first, second]
+        XCTAssertEqual(SavingsWidgetSupport.resolveSavings(selectedID: second.id, items: items), second)
+        XCTAssertEqual(SavingsWidgetSupport.resolveSavings(selectedID: "deleted", items: items), first)
+        XCTAssertEqual(SavingsWidgetSupport.resolveSavings(selectedID: nil, items: items), first)
+        XCTAssertNil(SavingsWidgetSupport.resolveSavings(selectedID: first.id, items: []))
+    }
+
+    func testRefreshIsOneMinuteIntoTheFollowingLocalDay() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Seoul"))
+        let dates = [
+            ("2026-12-04T12:20:00+09:00", "2026-12-05T00:01:00+09:00"),
+            ("2026-01-31T23:59:59+09:00", "2026-02-01T00:01:00+09:00"),
+            ("2024-02-28T22:00:00+09:00", "2024-02-29T00:01:00+09:00"),
+            ("2026-12-31T23:59:59+09:00", "2027-01-01T00:01:00+09:00"),
+            ("2026-02-01T00:00:30+09:00", "2026-02-02T00:01:00+09:00")
+        ]
+        let iso = ISO8601DateFormatter()
+        for (start, end) in dates {
+            let date = try XCTUnwrap(iso.date(from: start))
+            XCTAssertEqual(SavingsWidgetSupport.nextMidnightRefreshDate(after: date, in: calendar),
+                           try XCTUnwrap(iso.date(from: end)), start)
+        }
+    }
+
+    func testRefreshFollowsDaylightSavingTransitions() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let iso = ISO8601DateFormatter()
+        for (start, end) in [("2026-03-08T00:00:30-08:00", "2026-03-09T00:01:00-07:00"),
+                             ("2026-11-01T00:00:30-07:00", "2026-11-02T00:01:00-08:00")] {
+            XCTAssertEqual(SavingsWidgetSupport.nextMidnightRefreshDate(after: try XCTUnwrap(iso.date(from: start)), in: calendar),
+                           try XCTUnwrap(iso.date(from: end)))
+        }
+    }
+
+    func testWidgetURLsAndEscapedID() {
+        XCTAssertEqual(SavingsWidgetSupport.widgetURL(for: nil).absoluteString, "savingswidget://add")
+        XCTAssertEqual(SavingsWidgetSupport.widgetURL(for: "a-b").absoluteString, "savingswidget://savings/a-b")
+        let url = SavingsWidgetSupport.widgetURL(for: "적금/a? #%")
+        XCTAssertEqual(String(url.path(percentEncoded: true).dropFirst()).removingPercentEncoding, "적금/a? #%")
+        XCTAssertNil(url.query)
+        XCTAssertNil(url.fragment)
+        XCTAssertTrue(url.absoluteString.contains("%2F"))
+    }
+
+    func testInlineSummaryActiveMaturedAndEmpty() {
+        XCTAssertEqual(SavingsWidgetSupport.inlineSummary(for: WidgetSavingsRecord(first, today: today)), "청년 적금 · 1,100만원 · D-37")
+        XCTAssertEqual(SavingsWidgetSupport.inlineSummary(for: WidgetSavingsRecord(first, today: first.maturityDate)), "청년 적금 · 1,230만원 · 만기")
+        XCTAssertEqual(SavingsWidgetSupport.inlineSummary(for: nil), "적금을 추가하세요")
+    }
+
+    func testUpcomingInstallmentsUseTheOriginalDayAndSkipPaidDates() {
+        var item = first
+        item.startDate = CalendarDate(2024, 1, 31)
+        item.maturityDate = CalendarDate(2024, 6, 30)
+        let dates = WidgetSavingsRecord(item, today: CalendarDate(2024, 2, 29)).upcomingDeposits
+        XCTAssertEqual(Array(dates), [CalendarDate(2024, 3, 31), CalendarDate(2024, 4, 30), CalendarDate(2024, 5, 31)])
+        XCTAssertEqual(dates.startIndex + 1, 3)
+        XCTAssertTrue(WidgetSavingsRecord(item, today: CalendarDate(2024, 5, 31)).upcomingDeposits.isEmpty)
+    }
+
+    func testMidnightEntrySwitchesToMaturityAmount() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Seoul"))
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2027-01-09T23:59:59+09:00"))
+        let next = SavingsWidgetSupport.nextMidnightRefreshDate(after: now, in: calendar)
+        let before = WidgetSavingsRecord(first, today: CalendarDate(now, in: calendar.timeZone))
+        let after = WidgetSavingsRecord(first, today: CalendarDate(next, in: calendar.timeZone))
+        XCTAssertEqual(before.status.displayAmount, 12_000_000)
+        XCTAssertEqual(after.status.displayAmount, first.finalAmount)
+        XCTAssertEqual(after.status.progress, 1)
+        XCTAssertTrue(after.status.isMatured)
+    }
+
+    func testEmptyPortfolio() {
+        let summary = WidgetPortfolioSnapshot(items: [], today: today)
+        XCTAssertEqual(summary.totalCount, 0)
+        XCTAssertEqual(summary.activeCount, 0)
+        XCTAssertEqual(summary.maturedCount, 0)
+        XCTAssertEqual(summary.totalDisplayAmount, 0)
+        XCTAssertEqual(summary.totalFinalAmount, 0)
+        XCTAssertEqual(summary.totalExpectedInterest, 0)
+        XCTAssertEqual(summary.progress, 0)
+        XCTAssertNil(summary.nextDeposit)
+        XCTAssertNil(summary.nextMaturity)
+        XCTAssertTrue(summary.topSavings.isEmpty)
+    }
+
+    func testActivePortfolio() {
+        let summary = WidgetPortfolioSnapshot(items: [first], today: today)
+        XCTAssertEqual(summary.totalCount, 1)
+        XCTAssertEqual(summary.activeCount, 1)
+        XCTAssertEqual(summary.maturedCount, 0)
+        XCTAssertEqual(summary.totalDisplayAmount, 11_000_000)
+        XCTAssertEqual(summary.totalFinalAmount, 12_300_000)
+        XCTAssertEqual(summary.totalExpectedInterest, 300_000)
+        XCTAssertEqual(summary.progress, 11.0 / 12.3, accuracy: 1e-12)
+        XCTAssertEqual(summary.nextDeposit, CalendarDate(2026, 12, 10))
+        XCTAssertEqual(summary.nextMaturity, first.maturityDate)
+    }
+
+    func testMaturedPortfolio() {
+        let summary = WidgetPortfolioSnapshot(items: [first], today: CalendarDate(2027, 1, 11))
+        XCTAssertEqual(summary.totalDisplayAmount, first.finalAmount)
+        XCTAssertEqual(summary.totalFinalAmount, first.finalAmount)
+        XCTAssertEqual(summary.totalExpectedInterest, 300_000)
+        XCTAssertEqual(summary.progress, 1)
+        XCTAssertEqual(summary.activeCount, 0)
+        XCTAssertEqual(summary.maturedCount, 1)
+        XCTAssertNil(summary.nextDeposit)
+        XCTAssertNil(summary.nextMaturity)
+    }
+
+    func testMixedPortfolioWeightsGoalsAndIncludesTodaysMaturity() {
+        var closed = first
+        closed.id = "closed"
+        closed.maturityDate = today
+        closed.finalAmount = 1_000_000
+        closed.currentAmount = 900_000
+        let summary = WidgetPortfolioSnapshot(items: [closed, first], today: today)
+        XCTAssertEqual(summary.totalDisplayAmount, 12_000_000)
+        XCTAssertEqual(summary.totalFinalAmount, 13_300_000)
+        XCTAssertEqual(summary.totalExpectedInterest, 400_000)
+        XCTAssertEqual(summary.progress, 12.0 / 13.3, accuracy: 1e-12)
+        XCTAssertEqual(summary.totalCount, 2)
+        XCTAssertEqual(summary.activeCount, 1)
+        XCTAssertEqual(summary.maturedCount, 1)
+        XCTAssertEqual(summary.nextDeposit, CalendarDate(2026, 12, 10))
+        XCTAssertEqual(summary.nextMaturity, today)
+        XCTAssertEqual(summary.topSavings.map(\.id), ["first", "closed"])
+    }
+
+    func testZeroGoalAndProgressBounds() {
+        var item = first
+        item.finalAmount = 0
+        XCTAssertEqual(WidgetPortfolioSnapshot(items: [item], today: today).progress, 0)
+        XCTAssertEqual(WidgetPortfolioSnapshot(items: [item], today: item.maturityDate).progress, 1)
+        item.finalAmount = 1
+        XCTAssertEqual(WidgetPortfolioSnapshot(items: [item], today: today).progress, 1)
+        item.currentAmount = -1
+        XCTAssertEqual(WidgetPortfolioSnapshot(items: [item], today: today).progress, 0)
+    }
+
+    func testLargeTotalsSaturateOnlyAfterComputingWeightedProgress() {
+        var item = first
+        item.monthlyAmount = 0
+        item.finalAmount = .max
+        item.currentAmount = .max / 2
+        let summary = WidgetPortfolioSnapshot(items: [item, item, item], today: today)
+        XCTAssertEqual(summary.totalDisplayAmount, .max)
+        XCTAssertEqual(summary.totalFinalAmount, .max)
+        XCTAssertEqual(summary.totalExpectedInterest, .max)
+        XCTAssertEqual(summary.progress, 0.5, accuracy: 1e-12)
+        item.currentAmount = .min
+        XCTAssertEqual(WidgetPortfolioSnapshot(items: [item, item], today: today).totalDisplayAmount, .min)
+    }
+
+    func testRankingCapsAtFiveAndPreservesStoreOrderForTies() {
+        let items = [2, 6, 2, 4, 1, 3, 0].enumerated().map { index, balance in
+            var item = first
+            item.id = String(index)
+            item.currentAmount = Int64(balance)
+            return item
+        }
+        let summary = WidgetPortfolioSnapshot(items: items, today: today)
+        XCTAssertEqual(summary.totalCount, 7)
+        XCTAssertEqual(summary.topSavings.map(\.id), ["1", "3", "5", "0", "2"])
+    }
+}

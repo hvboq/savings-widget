@@ -27,6 +27,9 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: 내 적금
+        CFBundleURLTypes:
+          - CFBundleURLName: com.hvboq.savingswidget
+            CFBundleURLSchemes: [savingswidget]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
