@@ -10,6 +10,14 @@ final class SavingsStoreTests: XCTestCase {
     override func setUpWithError() throws { defaults = try XCTUnwrap(UserDefaults(suiteName: suite)) }
     override func tearDown() { defaults.removePersistentDomain(forName: suite) }
 
+    func testLoadAllReadsLatestValueFromProvidedDefaults() {
+        XCTAssertEqual(SavingsStore.loadAll(defaults: defaults), [])
+        defaults.set(SavingsJson.encode([item]), forKey: "savings_json")
+        XCTAssertEqual(SavingsStore.loadAll(defaults: defaults), [item])
+        defaults.set("{damaged", forKey: "savings_json")
+        XCTAssertEqual(SavingsStore.loadAll(defaults: defaults), [])
+    }
+
     @MainActor func testUpsertPreservesOrderAndPersistsAcrossInstances() {
         let store = SavingsStore(defaults: defaults)
         XCTAssertTrue(store.getAll().isEmpty)

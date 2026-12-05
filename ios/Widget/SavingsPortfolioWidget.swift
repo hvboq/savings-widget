@@ -21,11 +21,11 @@ private struct PortfolioProvider: TimelineProvider {
     func placeholder(in context: Context) -> PortfolioEntry { .sample() }
 
     func getSnapshot(in context: Context, completion: @escaping (PortfolioEntry) -> Void) {
-        completion(context.isPreview ? .sample() : PortfolioEntry(date: .now, items: SavingsStore().getAll()))
+        completion(context.isPreview ? .sample() : PortfolioEntry(date: .now, items: SavingsStore.loadAll()))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<PortfolioEntry>) -> Void) {
-        let items = SavingsStore().getAll()
+        let items = SavingsStore.loadAll()
         completion(dailySavingsTimeline(from: .now) { PortfolioEntry(date: $0, items: items) })
     }
 }
@@ -126,20 +126,23 @@ private struct PortfolioContent: View {
     private func rows(limit: Int) -> some View {
         VStack(alignment: .leading, spacing: family == .systemLarge ? 6 : 5) {
             ForEach(snapshot.topSavings.prefix(limit)) { record in
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 4) {
-                        Text(record.name).font(.caption.weight(.semibold)).lineLimit(1)
-                        Spacer(minLength: 0)
-                        if family == .systemLarge {
-                            Text(Format.compactWon(record.status.displayAmount)).font(.caption).lineLimit(1)
-                                .monospacedDigit().minimumScaleFactor(0.55)
+                Link(destination: SavingsWidgetSupport.widgetURL(for: record.id)) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 4) {
+                            Text(record.name).font(.caption.weight(.semibold)).lineLimit(1)
+                            Spacer(minLength: 0)
+                            if family == .systemLarge {
+                                Text(Format.compactWon(record.status.displayAmount)).font(.caption).lineLimit(1)
+                                    .monospacedDigit().minimumScaleFactor(0.55)
+                            }
+                            Text(Format.percent(record.status.progress)).font(.caption2.bold())
+                                .foregroundStyle(.secondary).monospacedDigit().fixedSize()
                         }
-                        Text(Format.percent(record.status.progress)).font(.caption2.bold())
-                            .foregroundStyle(.secondary).monospacedDigit().fixedSize()
+                        WidgetProgressBar(progress: record.status.progress)
                     }
-                    WidgetProgressBar(progress: record.status.progress)
+                    .accessibilityElement(children: .combine)
                 }
-                .accessibilityElement(children: .combine)
+                .buttonStyle(.plain)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
