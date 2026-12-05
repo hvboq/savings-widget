@@ -1,0 +1,85 @@
+name: SavingsWidget
+options:
+  deploymentTarget:
+    iOS: "17.0"
+  developmentLanguage: ko
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CURRENT_PROJECT_VERSION: 1
+    MARKETING_VERSION: "1.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+
+targets:
+  SavingsWidget:
+    type: application
+    platform: iOS
+    sources: [App, Shared]
+    dependencies:
+      - target: SavingsWidgetExtension
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.hvboq.savingswidget
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: 내 적금
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    entitlements:
+      path: App/SavingsWidget.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.hvboq.savingswidget]
+  SavingsWidgetExtension:
+    type: app-extension
+    platform: iOS
+    sources: [Widget, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.hvboq.savingswidget.widget
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: 적금 위젯
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Widget/SavingsWidgetExtension.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.hvboq.savingswidget]
+  SavingsWidgetTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: SavingsWidget
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.hvboq.savingswidget.tests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  SavingsWidget:
+    build:
+      targets:
+        SavingsWidget: all
+    test:
+      targets: [SavingsWidgetTests]

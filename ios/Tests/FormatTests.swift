@@ -1,0 +1,61 @@
+import XCTest
+@testable import SavingsWidget
+
+final class FormatTests: XCTestCase {
+    func testGroupedAndWon() {
+        XCTAssertEqual(Format.won(0), "0원")
+        XCTAssertEqual(Format.won(12_345_678), "12,345,678원")
+        XCTAssertEqual(Format.grouped(-12_345), "-12,345")
+        XCTAssertEqual(Format.grouped(.max), "9,223,372,036,854,775,807")
+        XCTAssertEqual(Format.grouped(.min), "-9,223,372,036,854,775,808")
+    }
+
+    func testCompactWonOnlyCollapsesPositiveWholeMan() {
+        XCTAssertEqual(Format.compactWon(1_000_000), "100만원")
+        XCTAssertEqual(Format.compactWon(1_234_567), "1,234,567원")
+        XCTAssertEqual(Format.compactWon(5_000), "5,000원")
+        XCTAssertEqual(Format.compactWon(10_000), "1만원")
+        XCTAssertEqual(Format.compactWon(-10_000), "-10,000원")
+    }
+
+    func testKoreanUnits() {
+        XCTAssertEqual(Format.koreanUnits(0), "0원")
+        XCTAssertEqual(Format.koreanUnits(123_456_789), "1억 2,345만 6,789원")
+        XCTAssertEqual(Format.koreanUnits(100_000_000), "1억원")
+        XCTAssertEqual(Format.koreanUnits(12_300_000), "1,230만원")
+        XCTAssertEqual(Format.koreanUnits(9_999), "9,999원")
+        XCTAssertEqual(Format.koreanUnits(-100_006_789), "-1억 6,789원")
+        XCTAssertEqual(Format.koreanUnits(.min), "-원")
+        XCTAssertEqual(Format.koreanUnits(.max), "92,233,720,368억 5,477만 5,807원")
+    }
+
+    func testDecimalRateRoundsHalfUpInBothDirections() {
+        XCTAssertEqual(Format.rate(4.5), "4.5%")
+        XCTAssertEqual(Format.rate(4), "4%")
+        XCTAssertEqual(Format.rate(3.255), "3.26%")
+        XCTAssertEqual(Format.rate(0), "0%")
+        XCTAssertEqual(Format.rateNumber(1.005), "1.01")
+        XCTAssertEqual(Format.rateNumber(-3.255), "-3.26")
+        XCTAssertEqual(Format.rateNumber(-0.004), "0")
+        XCTAssertEqual(Format.rateNumber(99.995), "100")
+        XCTAssertEqual(Format.rateNumber(1.25e32), "125" + String(repeating: "0", count: 30))
+    }
+
+    func testPercentFloorsWithAndroidTolerance() {
+        XCTAssertEqual(Format.percent(0.8943), "89%")
+        XCTAssertEqual(Format.percent(0.99999), "99%")
+        XCTAssertEqual(Format.percent(1), "100%")
+        XCTAssertEqual(Format.percent(0), "0%")
+        XCTAssertEqual(Format.percent(0.29), "29%")
+        XCTAssertEqual(Format.percent(-0.001), "-1%")
+    }
+
+    func testDDayAndDateStrings() {
+        XCTAssertEqual(Format.dDay(37), "D-37")
+        XCTAssertEqual(Format.dDay(0), "D-Day")
+        XCTAssertEqual(Format.dDay(-3), "만기")
+        XCTAssertEqual(Format.shortDate(CalendarDate(2027, 1, 5)), "1/5")
+        XCTAssertEqual(Format.fullDate(CalendarDate(2027, 1, 5)), "2027.01.05")
+        XCTAssertEqual(Format.fullDate(CalendarDate(22, 12, 9)), "0022.12.09")
+    }
+}
