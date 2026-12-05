@@ -7,6 +7,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -19,6 +20,7 @@ private const val NEW_SAVINGS = "__new__"
 fun SavingsApp(viewModel: SavingsViewModel = viewModel()) {
     val items by viewModel.savings.collectAsStateWithLifecycle()
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    val listState = rememberSaveableStateHolder()
 
     // 앱을 켜 둔 채 날짜가 바뀌어도 D-day와 예상 금액이 맞도록 화면에 돌아올 때마다 갱신한다.
     var today by remember { mutableStateOf(LocalDate.now()) }
@@ -49,13 +51,15 @@ fun SavingsApp(viewModel: SavingsViewModel = viewModel()) {
             )
         }
     } else {
-        SavingsListScreen(
-            items = items,
-            today = today,
-            canPinWidget = viewModel.canPinWidget,
-            onAdd = { editingId = NEW_SAVINGS },
-            onEdit = { editingId = it.id },
-            onPinWidget = viewModel::requestPinWidget,
-        )
+        listState.SaveableStateProvider("list") {
+            SavingsListScreen(
+                items = items,
+                today = today,
+                canPinWidget = viewModel.canPinWidget,
+                onAdd = { editingId = NEW_SAVINGS },
+                onEdit = { editingId = it.id },
+                onPinWidget = viewModel::requestPinWidget,
+            )
+        }
     }
 }
