@@ -52,5 +52,5 @@ enum Format {
 
     static func dDay(_ days: Int) -> String { days > 0 ? "D-\(days)" : days == 0 ? "D-Day" : "만기" }
     static func shortDate(_ date: CalendarDate) -> String { "\(date.month)/\(date.day)" }
-    static func fullDate(_ date: CalendarDate) -> String { String(format: "%04ld.%02d.%02d", date.year, date.month, date.day) }
+    static func fullDate(_ date: CalendarDate) -> String { String(format: "%04ld.%02ld.%02ld", date.year, date.month, date.day) }
 }

@@ -22,7 +22,7 @@
             android:layout_weight="1"
             android:maxLines="1"
             android:text="내 적금"
-            android:textColor="@color/widget_preview_secondary"
+            android:textColor="@color/widget_preview_text"
             android:textSize="12sp"
             android:textStyle="bold" />
 
@@ -96,9 +96,8 @@
         android:orientation="horizontal">
 
         <TextView
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
             android:text="89%"
             android:textColor="@color/widget_preview_primary"
             android:textSize="11sp"
@@ -107,7 +106,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="11/12회"
+            android:text="\u0020· 11/12회"
             android:textColor="@color/widget_preview_secondary"
             android:textSize="11sp" />
     </LinearLayout>

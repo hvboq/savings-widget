@@ -110,10 +110,11 @@ internal fun DetailRow(label: String, value: String) {
 
 @Composable
 internal fun ProgressTrack(progress: Double) {
+    val fraction = progress.coerceIn(0.0, 1.0).toFloat()
     val shape = RoundedCornerShape(50)
-    Box(Modifier.fillMaxWidth().height(5.dp).progressSemantics(progress.toFloat())
+    Box(Modifier.fillMaxWidth().height(5.dp).progressSemantics(fraction)
         .clip(shape).background(MaterialTheme.colorScheme.surfaceVariant)) {
-        Box(Modifier.fillMaxWidth(progress.toFloat()).fillMaxHeight().background(MaterialTheme.colorScheme.primary, shape))
+        Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(MaterialTheme.colorScheme.primary, shape))
     }
 }
 

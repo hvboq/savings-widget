@@ -1,0 +1,459 @@
+{
+  "depositDates": [
+    {
+      "startDate": "2026-01-31",
+      "maturityDate": "2026-05-31",
+      "expected": [
+        "2026-01-31",
+        "2026-02-28",
+        "2026-03-31",
+        "2026-04-30"
+      ]
+    },
+    {
+      "startDate": "2028-01-31",
+      "maturityDate": "2028-05-31",
+      "expected": [
+        "2028-01-31",
+        "2028-02-29",
+        "2028-03-31",
+        "2028-04-30"
+      ]
+    },
+    {
+      "startDate": "2026-01-31",
+      "maturityDate": "2026-01-31",
+      "expected": []
+    },
+    {
+      "startDate": "2026-01-31",
+      "maturityDate": "2026-01-30",
+      "expected": []
+    },
+    {
+      "startDate": "2026-01-31",
+      "maturityDate": "2029-01-31",
+      "expected": [
+        "2026-01-31",
+        "2026-02-28",
+        "2026-03-31",
+        "2026-04-30",
+        "2026-05-31",
+        "2026-06-30",
+        "2026-07-31",
+        "2026-08-31",
+        "2026-09-30",
+        "2026-10-31",
+        "2026-11-30",
+        "2026-12-31",
+        "2027-01-31",
+        "2027-02-28",
+        "2027-03-31",
+        "2027-04-30",
+        "2027-05-31",
+        "2027-06-30",
+        "2027-07-31",
+        "2027-08-31",
+        "2027-09-30",
+        "2027-10-31",
+        "2027-11-30",
+        "2027-12-31",
+        "2028-01-31",
+        "2028-02-29",
+        "2028-03-31",
+        "2028-04-30",
+        "2028-05-31",
+        "2028-06-30",
+        "2028-07-31",
+        "2028-08-31",
+        "2028-09-30",
+        "2028-10-31",
+        "2028-11-30",
+        "2028-12-31"
+      ]
+    }
+  ],
+  "status": [
+    {
+      "savings": {
+        "id": "test",
+        "name": "시작 전",
+        "startDate": "2026-01-10",
+        "maturityDate": "2026-04-10",
+        "currentAmount": 0,
+        "currentAmountDate": "2026-01-09",
+        "monthlyAmount": 100,
+        "finalAmount": 400,
+        "interestRate": 4.5
+      },
+      "today": "2026-01-09",
+      "expected": {
+        "estimatedPrincipal": 0,
+        "displayAmount": 0,
+        "progress": 0.0,
+        "paidCount": 0,
+        "totalCount": 3,
+        "daysToMaturity": 91,
+        "nextDepositDate": "2026-01-10",
+        "isMatured": false,
+        "expectedInterest": 100,
+        "principalAtMaturity": 300
+      }
+    },
+    {
+      "savings": {
+        "id": "test",
+        "name": "기준일 당일",
+        "startDate": "2026-01-10",
+        "maturityDate": "2026-04-10",
+        "currentAmount": 110,
+        "currentAmountDate": "2026-01-10",
+        "monthlyAmount": 100,
+        "finalAmount": 400,
+        "interestRate": 4.5
+      },
+      "today": "2026-01-10",
+      "expected": {
+        "estimatedPrincipal": 110,
+        "displayAmount": 110,
+        "progress": 0.275,
+        "paidCount": 1,
+        "totalCount": 3,
+        "daysToMaturity": 90,
+        "nextDepositDate": "2026-02-10",
+        "isMatured": false,
+        "expectedInterest": 90,
+        "principalAtMaturity": 310
+      }
+    },
+    {
+      "savings": {
+        "id": "test",
+        "name": "납입 전날",
+        "startDate": "2026-01-10",
+        "maturityDate": "2026-04-10",
+        "currentAmount": 110,
+        "currentAmountDate": "2026-01-10",
+        "monthlyAmount": 100,
+        "finalAmount": 400,
+        "interestRate": 4.5
+      },
+      "today": "2026-02-09",
+      "expected": {
+        "estimatedPrincipal": 110,
+        "displayAmount": 110,
+        "progress": 0.275,
+        "paidCount": 1,
+        "totalCount": 3,
+        "daysToMaturity": 60,
+        "nextDepositDate": "2026-02-10",
+        "isMatured": false,
+        "expectedInterest": 90,
+        "principalAtMaturity": 310
+      }
+    },
+    {
+      "savings": {
+        "id": "test",
+        "name": "납입 당일",
+        "startDate": "2026-01-10",
+        "maturityDate": "2026-04-10",
+        "currentAmount": 110,
+        "currentAmountDate": "2026-01-10",
+        "monthlyAmount": 100,
+        "finalAmount": 400,
+        "interestRate": 4.5
+      },
+      "today": "2026-02-10",
+      "expected": {
+        "estimatedPrincipal": 210,
+        "displayAmount": 210,
+        "progress": 0.525,
+        "paidCount": 2,
+        "totalCount": 3,
+        "daysToMaturity": 59,
+        "nextDepositDate": "2026-03-10",
+        "isMatured": false,
+        "expectedInterest": 90,
+        "principalAtMaturity": 310
+      }
+    },
+    {
+      "savings": {
+        "id": "test",
+        "name": "만기 당일",
+        "startDate": "2026-01-10",
+        "maturityDate": "2026-04-10",
+        "currentAmount": 110,
+        "currentAmountDate": "2026-01-10",
+        "monthlyAmount": 100,
+        "finalAmount": 400,
+        "interestRate": 4.5
+      },
+      "today": "2026-04-10",
+      "expected": {
+        "estimatedPrincipal": 310,
+        "displayAmount": 400,
+        "progress": 1,
+        "paidCount": 3,
+        "totalCount": 3,
+        "daysToMaturity": 0,
+        "nextDepositDate": null,
+        "isMatured": true,
+        "expectedInterest": 90,
+        "principalAtMaturity": 310
+      }
+    },
+    {
+      "savings": {
+        "id": "test",
+        "name": "만기 이후",
+        "startDate": "2026-01-10",
+        "maturityDate": "2026-04-10",
+        "currentAmount": 110,
+        "currentAmountDate": "2026-01-10",
+        "monthlyAmount": 100,
+        "finalAmount": 400,
+        "interestRate": 4.5
+      },
+      "today": "2026-04-13",
+      "expected": {
+        "estimatedPrincipal": 310,
+        "displayAmount": 400,
+        "progress": 1,
+        "paidCount": 3,
+        "totalCount": 3,
+        "daysToMaturity": -3,
+        "nextDepositDate": null,
+        "isMatured": true,
+        "expectedInterest": 90,
+        "principalAtMaturity": 310
+      }
+    },
+    {
+      "savings": {
+        "id": "test",
+        "name": "목표 초과",
+        "startDate": "2026-01-10",
+        "maturityDate": "2026-04-10",
+        "currentAmount": 500,
+        "currentAmountDate": "2026-01-10",
+        "monthlyAmount": 100,
+        "finalAmount": 400,
+        "interestRate": 4.5
+      },
+      "today": "2026-01-10",
+      "expected": {
+        "estimatedPrincipal": 500,
+        "displayAmount": 500,
+        "progress": 1,
+        "paidCount": 1,
+        "totalCount": 3,
+        "daysToMaturity": 90,
+        "nextDepositDate": "2026-02-10",
+        "isMatured": false,
+        "expectedInterest": 0,
+        "principalAtMaturity": 700
+      }
+    },
+    {
+      "savings": {
+        "id": "test",
+        "name": "목표 0원",
+        "startDate": "2026-01-10",
+        "maturityDate": "2026-04-10",
+        "currentAmount": 110,
+        "currentAmountDate": "2026-01-10",
+        "monthlyAmount": 100,
+        "finalAmount": 0,
+        "interestRate": 4.5
+      },
+      "today": "2026-01-10",
+      "expected": {
+        "estimatedPrincipal": 110,
+        "displayAmount": 110,
+        "progress": 0,
+        "paidCount": 1,
+        "totalCount": 3,
+        "daysToMaturity": 90,
+        "nextDepositDate": "2026-02-10",
+        "isMatured": false,
+        "expectedInterest": 0,
+        "principalAtMaturity": 310
+      }
+    },
+    {
+      "savings": {
+        "id": "test",
+        "name": "13자리 원금",
+        "startDate": "2026-01-10",
+        "maturityDate": "2026-04-10",
+        "currentAmount": 3000000000001,
+        "currentAmountDate": "2026-01-10",
+        "monthlyAmount": 1000000000000,
+        "finalAmount": 8000000000000,
+        "interestRate": 4.5
+      },
+      "today": "2026-02-10",
+      "expected": {
+        "estimatedPrincipal": 4000000000001,
+        "displayAmount": 4000000000001,
+        "progress": 0.500000000000125,
+        "paidCount": 2,
+        "totalCount": 3,
+        "daysToMaturity": 59,
+        "nextDepositDate": "2026-03-10",
+        "isMatured": false,
+        "expectedInterest": 2999999999999,
+        "principalAtMaturity": 5000000000001
+      }
+    }
+  ],
+  "estimateFinalAmount": [
+    {
+      "monthlyAmount": 1000000,
+      "annualRatePercent": 4.5,
+      "depositCount": 12,
+      "expected": 12247455
+    },
+    {
+      "monthlyAmount": 500000,
+      "annualRatePercent": 3.5,
+      "depositCount": 24,
+      "expected": 12370125
+    },
+    {
+      "monthlyAmount": 1000000,
+      "annualRatePercent": 0,
+      "depositCount": 12,
+      "expected": 12000000
+    },
+    {
+      "monthlyAmount": 333333,
+      "annualRatePercent": 5.25,
+      "depositCount": 36,
+      "expected": 12821664
+    },
+    {
+      "monthlyAmount": 1000000,
+      "annualRatePercent": 4.5,
+      "depositCount": 12,
+      "expected": 12292500,
+      "taxRate": 0.0
+    }
+  ],
+  "format": {
+    "won": [
+      {
+        "input": 0,
+        "expected": "0원"
+      },
+      {
+        "input": -12345,
+        "expected": "-12,345원"
+      },
+      {
+        "input": 123456789,
+        "expected": "123,456,789원"
+      }
+    ],
+    "compactWon": [
+      {
+        "input": 0,
+        "expected": "0원"
+      },
+      {
+        "input": -10000,
+        "expected": "-10,000원"
+      },
+      {
+        "input": 123450000,
+        "expected": "12,345만원"
+      },
+      {
+        "input": 12345,
+        "expected": "12,345원"
+      }
+    ],
+    "koreanUnits": [
+      {
+        "input": 0,
+        "expected": "0원"
+      },
+      {
+        "input": -123456789,
+        "expected": "-1억 2,345만 6,789원"
+      },
+      {
+        "input": 123456789,
+        "expected": "1억 2,345만 6,789원"
+      }
+    ],
+    "rateNumber": [
+      {
+        "input": 4.5,
+        "expected": "4.5"
+      },
+      {
+        "input": 4.0,
+        "expected": "4"
+      },
+      {
+        "input": 3.255,
+        "expected": "3.26"
+      },
+      {
+        "input": 1.005,
+        "expected": "1.01"
+      },
+      {
+        "input": 0.0,
+        "expected": "0"
+      }
+    ],
+    "percent": [
+      {
+        "input": 0.8943,
+        "expected": "89%"
+      },
+      {
+        "input": 0.99999,
+        "expected": "99%"
+      },
+      {
+        "input": 1.0,
+        "expected": "100%"
+      },
+      {
+        "input": 0.0,
+        "expected": "0%"
+      }
+    ],
+    "dDay": [
+      {
+        "input": 37,
+        "expected": "D-37"
+      },
+      {
+        "input": 0,
+        "expected": "D-Day"
+      },
+      {
+        "input": -3,
+        "expected": "만기"
+      }
+    ],
+    "shortDate": [
+      {
+        "input": "2028-02-29",
+        "expected": "2/29"
+      }
+    ],
+    "fullDate": [
+      {
+        "input": "0009-02-03",
+        "expected": "0009.02.03"
+      }
+    ]
+  }
+}
