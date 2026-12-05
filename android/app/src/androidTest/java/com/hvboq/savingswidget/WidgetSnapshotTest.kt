@@ -104,7 +104,7 @@ class WidgetSnapshotTest {
         val width = (size.width.value * density).roundToInt()
         val height = (size.height.value * density).roundToInt()
         val margin = (16 * density).roundToInt()
-        val radius = 20 * density
+        val radius = 22 * density
 
         lateinit var bitmap: Bitmap
         instrumentation.runOnMainSync {
@@ -117,7 +117,7 @@ class WidgetSnapshotTest {
 
             bitmap = Bitmap.createBitmap(width + margin * 2, height + margin * 2, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
-            canvas.drawColor(if (night) Color.rgb(32, 33, 36) else Color.rgb(214, 220, 228))
+            canvas.drawColor(if (night) Color.BLACK else Color.rgb(242, 242, 247))
             canvas.translate(margin.toFloat(), margin.toFloat())
             canvas.clipPath(
                 Path().apply {

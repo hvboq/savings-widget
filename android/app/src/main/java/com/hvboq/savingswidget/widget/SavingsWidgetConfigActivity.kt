@@ -6,6 +6,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,7 +20,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Button
@@ -27,13 +30,16 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -51,7 +57,6 @@ import com.hvboq.savingswidget.data.SavingsRepository
 import com.hvboq.savingswidget.model.Format
 import com.hvboq.savingswidget.model.Savings
 import com.hvboq.savingswidget.model.SavingsCalculator
-import com.hvboq.savingswidget.ui.SavingsTheme
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
@@ -78,7 +83,7 @@ class SavingsWidgetConfigActivity : ComponentActivity() {
 
         val repository = SavingsRepository(this)
         setContent {
-            SavingsTheme {
+            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) WidgetDarkColors else WidgetLightColors) {
                 val items by repository.savings.collectAsStateWithLifecycle(initialValue = null)
                 var selectedId by remember { mutableStateOf<String?>(null) }
                 LaunchedEffect(glanceId) {
@@ -131,12 +136,24 @@ private fun WidgetConfigScreen(
     // 선택값이 없거나 삭제된 적금이면 위젯과 같은 규칙으로 첫 번째 적금을 선택한다.
     val effectiveId = items?.let { list -> list.firstOrNull { it.id == selectedId }?.id ?: list.firstOrNull()?.id }
 
+    val colors = MaterialTheme.colorScheme
+    val groupShape = RoundedCornerShape(16.dp)
     Scaffold(
-        topBar = { TopAppBar(title = { Text("위젯에 표시할 적금") }) },
+        containerColor = colors.background,
+        topBar = {
+            Column {
+                CenterAlignedTopAppBar(
+                    title = { Text("위젯에 표시할 적금", style = MaterialTheme.typography.titleLarge) },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = colors.outline)
+            }
+        },
         bottomBar = {
             if (!items.isNullOrEmpty()) {
                 Button(
                     onClick = { onConfirm(effectiveId) },
+                    shape = groupShape,
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
@@ -152,21 +169,29 @@ private fun WidgetConfigScreen(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("등록된 적금이 없어요", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "앱에서 적금을 추가하면 이 위젯에 표시돼요.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(24.dp))
-                Button(onClick = onOpenApp) { Text("앱에서 적금 추가") }
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(onClick = { onConfirm(null) }) { Text("위젯만 추가") }
+                Column(
+                    modifier = Modifier.fillMaxWidth().background(colors.surface, groupShape).padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("등록된 적금이 없어요", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "앱에서 적금을 추가하면 이 위젯에 표시돼요.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(24.dp))
+                    Button(onClick = onOpenApp, shape = groupShape) { Text("앱에서 적금 추가") }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = { onConfirm(null) }, shape = groupShape) { Text("위젯만 추가") }
+                }
             }
-            else -> LazyColumn(modifier = Modifier.fillMaxSize().padding(padding).selectableGroup()) {
-                items(items, key = { it.id }) { savings ->
+            else -> LazyColumn(
+                modifier = Modifier.padding(padding).padding(16.dp).fillMaxWidth()
+                    .clip(groupShape).background(colors.surface).selectableGroup(),
+            ) {
+                itemsIndexed(items, key = { _, savings -> savings.id }) { index, savings ->
                     val status = SavingsCalculator.status(savings, today)
                     Row(
                         modifier = Modifier
@@ -181,14 +206,25 @@ private fun WidgetConfigScreen(
                     ) {
                         RadioButton(selected = savings.id == effectiveId, onClick = null)
                         Spacer(Modifier.width(16.dp))
-                        Column {
+                        Column(Modifier.weight(1f)) {
                             Text(savings.name, style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "${Format.won(status.displayAmount)} · ${Format.dDay(status.daysToMaturity)}",
+                                text = "${if (status.isMatured) "만기" else "현재"} ${Format.won(status.displayAmount)} · ${Format.percent(status.progress)}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = Format.dDay(status.daysToMaturity),
+                            modifier = Modifier.background(colors.primaryContainer, RoundedCornerShape(50))
+                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                            color = colors.onPrimaryContainer,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                    if (index < items.lastIndex) {
+                        HorizontalDivider(Modifier.padding(start = 56.dp), thickness = 0.5.dp, color = colors.outline)
                     }
                 }
             }

@@ -6,6 +6,8 @@ import androidx.glance.appwidget.testing.unit.runGlanceAppWidgetUnitTest
 import androidx.glance.testing.unit.hasText
 import androidx.glance.testing.unit.hasTextEqualTo
 import com.hvboq.savingswidget.model.Savings
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 
@@ -40,7 +42,7 @@ class SavingsWidgetContentTest {
 
     @Test
     fun wideLayout_showsDetails() = runGlanceAppWidgetUnitTest {
-        setAppWidgetSize(DpSize(330.dp, 160.dp))
+        setAppWidgetSize(DpSize(280.dp, 160.dp))
         provideComposable { SavingsWidgetContent(savings, today) }
 
         onNode(hasTextEqualTo("11,000,000원")).assertExists()
@@ -49,11 +51,12 @@ class SavingsWidgetContentTest {
         onNode(hasTextEqualTo("4.5%")).assertExists()
         onNode(hasTextEqualTo("다음 납입")).assertExists()
         onNode(hasTextEqualTo("12/10")).assertExists()
+        onNode(hasTextEqualTo("예상 이자")).assertExists()
     }
 
     @Test
     fun rowLayout_showsCompactSummary() = runGlanceAppWidgetUnitTest {
-        setAppWidgetSize(DpSize(250.dp, 60.dp))
+        setAppWidgetSize(DpSize(170.dp, 60.dp))
         provideComposable { SavingsWidgetContent(savings, today) }
 
         onNode(hasTextEqualTo("11,000,000원")).assertExists()
@@ -79,5 +82,26 @@ class SavingsWidgetContentTest {
         provideComposable { SavingsWidgetContent(null, today) }
 
         onNode(hasText("등록된 적금이 없어요")).assertExists()
+        onNode(hasTextEqualTo("탭해서 적금을 추가하세요")).assertExists()
+    }
+
+    @Test
+    fun narrowRow_keepsTheAmountAndOmitsSideDetails() = runGlanceAppWidgetUnitTest {
+        setAppWidgetSize(DpSize(169.dp, 60.dp))
+        provideComposable { SavingsWidgetContent(savings, today) }
+
+        onNode(hasTextEqualTo("청년 적금")).assertExists()
+        onNode(hasTextEqualTo("11,000,000원")).assertExists()
+        onNode(hasTextEqualTo("89%")).assertDoesNotExist()
+        onNode(hasTextEqualTo("D-37")).assertDoesNotExist()
+    }
+
+    @Test
+    fun longestAmount_fitsNarrowRowAndStopsAtMaximumSize() {
+        val text = "9,999,999,999,999원"
+        // 숫자 13개, 쉼표 4개, 원 단위의 예상 폭은 총 10em이다.
+        val size = fittedFontSize(text, 82.dp, max = 18f).value
+        assertTrue(size in 7f..8.2f)
+        assertEquals(18f, fittedFontSize(text, 220.dp, max = 18f).value, 0f)
     }
 }
