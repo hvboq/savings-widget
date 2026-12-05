@@ -16,16 +16,16 @@ struct SavingsAppEntity: AppEntity {
 
 struct SavingsEntityQuery: EntityQuery {
     func entities(for identifiers: [String]) async throws -> [SavingsAppEntity] {
-        let items = SavingsStore().getAll()
+        let items = SavingsStore.loadAll()
         return identifiers.compactMap { id in items.first { $0.id == id }.map(SavingsAppEntity.init) }
     }
 
     func suggestedEntities() async throws -> [SavingsAppEntity] {
-        SavingsStore().getAll().map(SavingsAppEntity.init)
+        SavingsStore.loadAll().map(SavingsAppEntity.init)
     }
 
     func defaultResult() async -> SavingsAppEntity? {
-        SavingsStore().getAll().first.map(SavingsAppEntity.init)
+        SavingsStore.loadAll().first.map(SavingsAppEntity.init)
     }
 }
 

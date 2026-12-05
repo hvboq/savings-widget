@@ -20,7 +20,7 @@ private struct SingleProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> SavingsEntry { .sample() }
 
     private func selected(_ intent: SelectSavingsIntent) -> Savings? {
-        SavingsWidgetSupport.resolveSavings(selectedID: intent.savings?.id, items: SavingsStore().getAll())
+        SavingsWidgetSupport.resolveSavings(selectedID: intent.savings?.id, items: SavingsStore.loadAll())
     }
 
     func snapshot(for configuration: SelectSavingsIntent, in context: Context) async -> SavingsEntry {
@@ -84,7 +84,7 @@ private struct SingleContent: View {
                 HStack {
                     Text(record.name).font(.caption.bold()).lineLimit(1)
                     Spacer(minLength: 2)
-                    Text(day).font(.caption2).fixedSize()
+                    Text(day).font(.caption2).monospacedDigit().fixedSize()
                 }
                 WidgetMoney(amount: status.displayAmount, style: .headline)
                 WidgetProgressBar(progress: status.progress)

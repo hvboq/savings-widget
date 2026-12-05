@@ -10,10 +10,14 @@ final class SavingsStore: ObservableObject {
 
     init(defaults: UserDefaults = UserDefaults(suiteName: SavingsStore.suiteName) ?? .standard) {
         self.defaults = defaults
-        items = SavingsJson.decode(defaults.string(forKey: Self.key))
+        items = Self.loadAll(defaults: defaults)
     }
 
-    func getAll() -> [Savings] { SavingsJson.decode(defaults.string(forKey: Self.key)) }
+    static func loadAll(defaults: UserDefaults = UserDefaults(suiteName: SavingsStore.suiteName) ?? .standard) -> [Savings] {
+        SavingsJson.decode(defaults.string(forKey: key))
+    }
+
+    func getAll() -> [Savings] { Self.loadAll(defaults: defaults) }
 
     @MainActor func upsert(_ item: Savings) {
         var all = getAll()
