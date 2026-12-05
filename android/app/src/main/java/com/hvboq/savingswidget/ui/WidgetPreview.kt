@@ -101,7 +101,8 @@ private fun PreviewDetails(draft: Savings, status: SavingsStatus, modifier: Modi
         PreviewLine("만기 금액", Format.won(draft.finalAmount))
         PreviewLine("월 납입", Format.compactWon(draft.monthlyAmount))
         PreviewLine("연 이율", Format.rate(draft.interestRate))
-        if (status.nextDepositDate != null) PreviewLine("다음 납입", Format.shortDate(status.nextDepositDate))
+        if (status.isMatured) PreviewLine("만기일", Format.fullDate(draft.maturityDate))
+        else if (status.nextDepositDate != null) PreviewLine("다음 납입", Format.shortDate(status.nextDepositDate))
         else PreviewLine("만기일", Format.shortDate(draft.maturityDate))
     }
 }

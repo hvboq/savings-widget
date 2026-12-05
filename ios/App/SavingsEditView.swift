@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct SavingsEditView: View {
+    private let deletionName: String
     let existing: Bool
     let today: CalendarDate
     let onSave: (Savings) -> Void
@@ -15,6 +16,7 @@ struct SavingsEditView: View {
     private static let amountLimit: Int64 = 9_999_999_999_999
 
     init(item: Savings, existing: Bool, today: CalendarDate, onSave: @escaping (Savings) -> Void, onDelete: @escaping () -> Void) {
+        deletionName = item.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "적금" : item.name
         self.existing = existing
         self.today = today
         self.onSave = onSave
@@ -145,7 +147,7 @@ struct SavingsEditView: View {
             .alert("적금을 삭제할까요?", isPresented: $confirmDelete) {
                 Button("삭제", role: .destructive, action: onDelete)
                 Button("취소", role: .cancel) {}
-            } message: { Text("‘\(draft.name)’의 적금 기록이 삭제돼요.") }
+            } message: { Text("‘\(deletionName)’의 적금 기록이 삭제돼요.") }
             .onChange(of: today) { _, day in
                 draft.currentAmount = SavingsCalculator.status(draft, day).estimatedPrincipal
                 draft.currentAmountDate = day

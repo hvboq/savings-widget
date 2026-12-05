@@ -103,6 +103,25 @@ struct SavingsListView: View {
                 Button("취소", role: .cancel) {}
             } message: { Text("‘\($0.name)’의 적금 기록이 삭제돼요.") }
         }
+        .onOpenURL { url in
+            guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+                  parts.scheme?.lowercased() == "savingswidget",
+                  parts.user == nil, parts.password == nil, parts.port == nil,
+                  parts.query == nil, parts.fragment == nil else { return }
+            let path = parts.percentEncodedPath
+            switch parts.host?.lowercased() {
+            case "add" where path.isEmpty:
+                add()
+            case "savings" where path.hasPrefix("/"):
+                let segment = path.dropFirst()
+                if !segment.isEmpty, !segment.contains("/"), let id = segment.removingPercentEncoding,
+                   let item = store.items.first(where: { $0.id == id }) {
+                    editor = item
+                }
+            default:
+                break
+            }
+        }
         .onChange(of: scenePhase) { _, phase in if phase == .active { today = .today } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in today = .today }
         .sensoryFeedback(.success, trigger: saves)
