@@ -4,4 +4,6 @@
     <string name="widget_name">적금</string>
     <string name="widget_description">적금의 현재 금액과 진행률, 만기까지 남은 날을 보여줘요</string>
     <string name="widget_config_title">위젯에 표시할 적금</string>
+    <string name="portfolio_widget_name">적금 모아보기</string>
+    <string name="portfolio_widget_description">전체 적금의 합산 금액과 목표 진행률, 가까운 만기를 한눈에 보여줘요</string>
 </resources>

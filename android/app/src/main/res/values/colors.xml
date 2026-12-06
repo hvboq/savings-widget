@@ -4,6 +4,7 @@
 
     <!-- 위젯 선택 화면의 미리보기(widget_preview.xml)용 -->
     <color name="widget_preview_background">#FFFFFF</color>
+    <color name="widget_preview_panel">#F2F2F7</color>
     <color name="widget_preview_primary">#248A3D</color>
     <color name="widget_preview_text">#1C1C1E</color>
     <color name="widget_preview_secondary">#6C6C70</color>

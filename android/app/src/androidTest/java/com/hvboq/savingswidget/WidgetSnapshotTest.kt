@@ -1,6 +1,7 @@
 package com.hvboq.savingswidget
 
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -19,9 +20,14 @@ import androidx.glance.appwidget.provideContent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.hvboq.savingswidget.model.Savings
+import com.hvboq.savingswidget.widget.SavingsPortfolioWidgetContent
 import com.hvboq.savingswidget.widget.SavingsWidgetContent
 import com.hvboq.savingswidget.widget.SavingsWidgetTheme
+import com.hvboq.savingswidget.widget.portfolioDeepLinkUri
+import com.hvboq.savingswidget.widget.savingsDeepLinkUri
+import com.hvboq.savingswidget.widget.widgetDeepLinkIntent
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -50,29 +56,81 @@ class WidgetSnapshotTest {
         finalAmount = 12_300_000,
         interestRate = 4.5,
     )
+    private val secondSample = Savings(
+        id = "home",
+        name = "우리 집 마련",
+        startDate = LocalDate.of(2026, 7, 1),
+        maturityDate = LocalDate.of(2027, 7, 1),
+        currentAmount = 3_000_000,
+        currentAmountDate = LocalDate.of(2026, 12, 4),
+        monthlyAmount = 500_000,
+        finalAmount = 6_100_000,
+        interestRate = 3.8,
+    )
+    private val maturedSample = Savings(
+        id = "trip",
+        name = "여행 적금",
+        startDate = LocalDate.of(2025, 11, 1),
+        maturityDate = LocalDate.of(2026, 11, 1),
+        currentAmount = 1_200_000,
+        currentAmountDate = LocalDate.of(2026, 11, 1),
+        monthlyAmount = 100_000,
+        finalAmount = 1_225_000,
+        interestRate = 4.0,
+    )
     private val today = LocalDate.of(2026, 12, 4)
 
-    private data class Case(val name: String, val size: DpSize, val savings: Savings?, val today: LocalDate)
+    private sealed interface Case {
+        val name: String
+        val size: DpSize
+        val today: LocalDate
+
+        data class Single(
+            override val name: String,
+            override val size: DpSize,
+            val savings: Savings?,
+            override val today: LocalDate,
+        ) : Case
+
+        data class Portfolio(
+            override val name: String,
+            override val size: DpSize,
+            val items: List<Savings>,
+            override val today: LocalDate,
+        ) : Case
+    }
 
     /** 저장소 대신 고정 데이터를 그리는 테스트용 위젯 */
-    private class FixedWidget(private val savings: Savings?, private val today: LocalDate) : GlanceAppWidget() {
+    private class FixedWidget(private val case: Case) : GlanceAppWidget() {
         override val sizeMode: SizeMode = SizeMode.Exact
 
         override suspend fun provideGlance(context: Context, id: GlanceId) {
+            val fontScale = context.resources.configuration.fontScale
             provideContent {
-                SavingsWidgetTheme { SavingsWidgetContent(savings, today) }
+                SavingsWidgetTheme {
+                    when (case) {
+                        is Case.Single -> SavingsWidgetContent(case.savings, case.today, fontScale = fontScale)
+                        is Case.Portfolio -> SavingsPortfolioWidgetContent(case.items, case.today, fontScale = fontScale)
+                    }
+                }
             }
         }
     }
 
     @Test
     fun captureWidgetSnapshots() = runBlocking {
+        val portfolioItems = listOf(sample, secondSample, maturedSample)
         val cases = listOf(
-            Case("small", DpSize(170.dp, 170.dp), sample, today),
-            Case("wide", DpSize(340.dp, 170.dp), sample, today),
-            Case("row", DpSize(260.dp, 70.dp), sample, today),
-            Case("matured", DpSize(170.dp, 170.dp), sample, LocalDate.of(2027, 1, 10)),
-            Case("empty", DpSize(170.dp, 170.dp), null, today),
+            Case.Single("small", DpSize(170.dp, 170.dp), sample, today),
+            Case.Single("wide", DpSize(340.dp, 170.dp), sample, today),
+            Case.Single("row", DpSize(260.dp, 70.dp), sample, today),
+            Case.Single("matured", DpSize(170.dp, 170.dp), sample, LocalDate.of(2027, 1, 10)),
+            Case.Single("empty", DpSize(170.dp, 170.dp), null, today),
+            Case.Portfolio("portfolio-small", DpSize(170.dp, 170.dp), portfolioItems, today),
+            Case.Portfolio("portfolio-wide", DpSize(340.dp, 170.dp), portfolioItems, today),
+            Case.Portfolio("portfolio-row", DpSize(260.dp, 70.dp), portfolioItems, today),
+            Case.Portfolio("portfolio-matured", DpSize(170.dp, 170.dp), listOf(maturedSample), today),
+            Case.Portfolio("portfolio-empty", DpSize(170.dp, 170.dp), emptyList(), today),
         )
         val outDir = File(context.filesDir, "snapshots").apply {
             deleteRecursively()
@@ -82,13 +140,38 @@ class WidgetSnapshotTest {
         for (night in listOf(false, true)) {
             val themed = context.withNightMode(night)
             for (case in cases) {
-                val views = FixedWidget(case.savings, case.today).compose(themed, size = case.size)
+                val views = FixedWidget(case).compose(themed, size = case.size)
                 val bitmap = render(themed, views, case.size, night)
                 val file = File(outDir, "${case.name}-${if (night) "dark" else "light"}.png")
                 file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 assertTrue("${file.name} is empty", file.length() > 0)
             }
         }
+    }
+
+    @Test
+    fun deepLinkIntents_buildExpectedActionsFlagsAndEncodedUris() {
+        val expectedFlags = Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+            Intent.FLAG_ACTIVITY_SINGLE_TOP
+
+        val emptyIntent = widgetDeepLinkIntent(context, savingsDeepLinkUri(null))
+        assertEquals(Intent.ACTION_VIEW, emptyIntent.action)
+        assertEquals("savingswidget://add", emptyIntent.dataString)
+        assertEquals(MainActivity::class.java.name, emptyIntent.component?.className)
+        assertEquals(expectedFlags, emptyIntent.flags)
+
+        val savingsIntent = widgetDeepLinkIntent(context, savingsDeepLinkUri("적금/1? #"))
+        assertEquals(Intent.ACTION_VIEW, savingsIntent.action)
+        assertTrue(savingsIntent.dataString!!.startsWith("savingswidget://savings/"))
+        assertTrue(savingsIntent.dataString!!.contains("%2F"))
+        assertEquals(MainActivity::class.java.name, savingsIntent.component?.className)
+        assertEquals(expectedFlags, savingsIntent.flags)
+
+        val portfolioIntent = widgetDeepLinkIntent(context, portfolioDeepLinkUri(isEmpty = false))
+        assertEquals("savingswidget://portfolio", portfolioIntent.dataString)
+        val portfolioEmptyIntent = widgetDeepLinkIntent(context, portfolioDeepLinkUri(isEmpty = true))
+        assertEquals("savingswidget://add", portfolioEmptyIntent.dataString)
     }
 
     private fun Context.withNightMode(night: Boolean): Context {
