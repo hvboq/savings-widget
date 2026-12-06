@@ -311,11 +311,23 @@ private fun PortfolioCard(portfolio: SavingsPortfolio, today: LocalDate) {
         ) {
             Column(Modifier.weight(1f)) {
                 Text("만기 목표액", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                Text(Format.won(portfolio.target), style = MaterialTheme.typography.labelLarge)
+                Text(
+                    Format.won(portfolio.target),
+                    Modifier.fillMaxWidth(),
+                    style = MaterialTheme.typography.labelLarge,
+                    autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 15.sp),
+                    maxLines = 1,
+                )
             }
             Column(Modifier.weight(1f)) {
                 Text("예상 세후 이자", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                Text(Format.won(portfolio.interest), style = MaterialTheme.typography.labelLarge)
+                Text(
+                    Format.won(portfolio.interest),
+                    Modifier.fillMaxWidth(),
+                    style = MaterialTheme.typography.labelLarge,
+                    autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 15.sp),
+                    maxLines = 1,
+                )
             }
         }
         val event = when {
@@ -457,7 +469,13 @@ private fun SavingsCard(
                 color = colors.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
             )
-            Text(Format.won(status.displayAmount), style = MaterialTheme.typography.headlineMedium)
+            Text(
+                Format.won(status.displayAmount),
+                Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.headlineMedium,
+                autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = 28.sp),
+                maxLines = 1,
+            )
             Spacer(Modifier.height(8.dp))
             ProgressTrack(status.progress)
             Spacer(Modifier.height(6.dp))
