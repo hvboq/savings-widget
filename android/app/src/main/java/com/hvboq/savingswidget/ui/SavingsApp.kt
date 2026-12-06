@@ -2,6 +2,7 @@ package com.hvboq.savingswidget.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -17,7 +18,11 @@ import java.time.LocalDate
 private const val NEW_SAVINGS = "__new__"
 
 @Composable
-fun SavingsApp(viewModel: SavingsViewModel = viewModel()) {
+internal fun SavingsApp(
+    viewModel: SavingsViewModel = viewModel(),
+    pendingDeepLink: DeepLinkRequest? = null,
+    onConsumeDeepLink: (String) -> Unit = {},
+) {
     val items by viewModel.savings.collectAsStateWithLifecycle()
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     val listState = rememberSaveableStateHolder()
@@ -29,8 +34,35 @@ fun SavingsApp(viewModel: SavingsViewModel = viewModel()) {
         onPauseOrDispose { }
     }
 
+    LaunchedEffect(pendingDeepLink, items) {
+        val request = pendingDeepLink ?: return@LaunchedEffect
+        when (val action = resolveDeepLink(request.link, items)) {
+            DeepLinkResolution.Defer -> return@LaunchedEffect
+            DeepLinkResolution.Ignore -> Unit
+            DeepLinkResolution.OpenAdd -> {
+                today = LocalDate.now()
+                editingId = NEW_SAVINGS
+            }
+            is DeepLinkResolution.OpenEdit -> {
+                today = LocalDate.now()
+                editingId = action.savingsId
+            }
+            DeepLinkResolution.OpenPortfolio -> {
+                today = LocalDate.now()
+                editingId = null
+            }
+        }
+        onConsumeDeepLink(request.id)
+    }
+
     val id = editingId
     val editing = id?.let { target -> items?.firstOrNull { it.id == target } }
+    LaunchedEffect(id, items) {
+        if (id != null && id != NEW_SAVINGS && items != null && items?.none { it.id == id } == true) {
+            editingId = null
+        }
+    }
+
     if (id != null && (id == NEW_SAVINGS || editing != null)) {
         BackHandler { editingId = null }
         key(id) {
@@ -58,6 +90,7 @@ fun SavingsApp(viewModel: SavingsViewModel = viewModel()) {
                 canPinWidget = viewModel.canPinWidget,
                 onAdd = { editingId = NEW_SAVINGS },
                 onEdit = { editingId = it.id },
+                onDelete = { viewModel.delete(it.id) },
                 onPinWidget = viewModel::requestPinWidget,
             )
         }

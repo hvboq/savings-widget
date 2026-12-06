@@ -1,5 +1,6 @@
 package com.hvboq.savingswidget.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.maxLengthTrim
@@ -24,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,18 +37,21 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import com.hvboq.savingswidget.R
 import com.hvboq.savingswidget.model.Format
 import com.hvboq.savingswidget.model.Savings
 import com.hvboq.savingswidget.model.SavingsCalculator
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
@@ -64,6 +70,12 @@ private val rateInput = InputTransformation {
 }
 
 private fun Long.toInput() = if (this == 0L) "" else toString()
+
+/** 편집 화면 이율 입력 필드의 초기 문자열 (소수 3자리 보존, 0 이하/비유한 값은 빈 문자열). */
+internal fun initialRateInput(rate: Double): String {
+    if (rate <= 0.0 || !rate.isFinite()) return ""
+    return BigDecimal.valueOf(rate).setScale(3, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+}
 
 internal fun moveStart(start: LocalDate, maturity: LocalDate, newStart: LocalDate): LocalDate {
     // 말일로 보정된 만기일도 같은 개월 수를 유지한다.
@@ -88,7 +100,7 @@ fun SavingsEditScreen(
     val name = rememberTextFieldState(initial?.name.orEmpty())
     val monthly = rememberTextFieldState(initial?.monthlyAmount?.toInput().orEmpty())
     val current = rememberTextFieldState(principal?.toInput().orEmpty())
-    val rate = rememberTextFieldState(initial?.interestRate?.let(Format::rateNumber).orEmpty())
+    val rate = rememberTextFieldState(initial?.interestRate?.let(::initialRateInput).orEmpty())
     val finalAmount = rememberTextFieldState(initial?.finalAmount?.toInput().orEmpty())
     var start by rememberSaveable { mutableStateOf(initial?.startDate ?: today) }
     var maturity by rememberSaveable { mutableStateOf(initial?.maturityDate ?: today.plusMonths(12)) }
@@ -104,13 +116,21 @@ fun SavingsEditScreen(
     val status = remember(draft, today) {
         if (maturity.isAfter(start)) SavingsCalculator.status(draft, today) else null
     }
+    val upcoming = remember(draft, today) {
+        if (status != null) upcomingDeposits(draft, today) else emptyList()
+    }
+    val milestones = remember(draft, status, today) {
+        if (status != null) buildMilestones(draft, status, today) else emptyList()
+    }
     val haptics = LocalHapticFeedback.current
     val colors = MaterialTheme.colorScheme
     val scroll = rememberScrollState()
     Scaffold(
         containerColor = colors.background,
         topBar = {
-            CupertinoBar(if (initial == null) "적금 추가" else "적금 수정", showDivider = scroll.canScrollBackward,
+            CupertinoBar(
+                if (initial == null) "적금 추가" else "적금 수정",
+                showDivider = scroll.canScrollBackward,
                 navigation = {
                     IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_arrow_back), "뒤로", tint = colors.secondary) }
                 },
@@ -122,16 +142,23 @@ fun SavingsEditScreen(
             }
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding(),
-            contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(max = 640.dp).fillMaxSize().verticalScroll(scroll)
-                .padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(
+            Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Column(
+                Modifier.widthIn(max = 640.dp).fillMaxSize().verticalScroll(scroll)
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 WidgetPreview(draft, status)
                 Spacer(Modifier.height(4.dp))
                 SectionTitle("적금 정보")
                 GroupCard {
-                    GroupField("이름", name, "적금", KeyboardOptions(imeAction = ImeAction.Next),
-                        input = InputTransformation.maxLengthTrim(30))
+                    GroupField(
+                        "이름", name, "적금", KeyboardOptions(imeAction = ImeAction.Next),
+                        input = InputTransformation.maxLengthTrim(30),
+                    )
                     Hairline()
                     DateField("시작일", start) { newStart ->
                         maturity = moveStart(start, maturity, newStart)
@@ -139,8 +166,13 @@ fun SavingsEditScreen(
                     }
                     Hairline()
                     DateField("만기일", maturity) { maturity = it }
-                    SegmentedControl(periods, periods.find { start.plusMonths(it) == maturity },
-                        { "${it}개월" }, { maturity = start.plusMonths(it) }, Modifier.padding(12.dp))
+                    SegmentedControl(
+                        periods,
+                        periods.find { start.plusMonths(it) == maturity },
+                        { "${it}개월" },
+                        { maturity = start.plusMonths(it) },
+                        Modifier.padding(12.dp),
+                    )
                 }
                 if (status == null) {
                     Text("만기일은 시작일보다 뒤여야 해요.", color = colors.error, style = MaterialTheme.typography.bodySmall)
@@ -151,27 +183,34 @@ fun SavingsEditScreen(
                     AmountField("월 납입액", monthly)
                     Hairline()
                     AmountField("현재 금액", current)
-                    if (status != null && draft.monthlyAmount > 0) {
-                        val scheduled = status.paidCount * draft.monthlyAmount
-                        if (scheduled in 0..MAX_INPUT_AMOUNT && scheduled != draft.currentAmount) {
+                    if (status != null) {
+                        val scheduled = safeScheduledPrincipal(status.paidCount, draft.monthlyAmount)
+                        if (scheduled != null && scheduled != draft.currentAmount) {
                             Suggestion("일정대로 납입한 ${Format.won(scheduled)} 적용") {
                                 current.setTextAndPlaceCursorAtEnd(scheduled.toInput())
                             }
                         }
                     }
                 }
-                Text("입력한 현재 금액에 다음 납입일부터 월 납입액을 더해요.",
-                    Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                Text(
+                    "입력한 현재 금액에 다음 납입일부터 월 납입액을 더해요.",
+                    Modifier.padding(horizontal = 4.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
                 Spacer(Modifier.height(4.dp))
                 SectionTitle("만기 금액")
                 GroupCard {
-                    GroupField("연 이자율", rate, "0", KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
-                        input = rateInput, suffix = "%")
+                    GroupField(
+                        "연 이자율", rate, "0",
+                        KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                        input = rateInput, suffix = "%",
+                    )
                     Hairline()
                     AmountField("만기 금액 (이자 포함)", finalAmount, imeAction = ImeAction.Done)
-                    if (status != null && draft.monthlyAmount > 0) {
-                        val estimate = SavingsCalculator.estimateFinalAmount(draft.monthlyAmount, draft.interestRate, status.totalCount)
-                        if (estimate in 1..MAX_INPUT_AMOUNT && estimate != draft.finalAmount) {
+                    if (status != null) {
+                        val estimate = safeEstimateFinalAmount(draft.monthlyAmount, draft.interestRate, status.totalCount)
+                        if (estimate != null && estimate != draft.finalAmount) {
                             Suggestion("단리·세후(15.4%) 예상 ${Format.won(estimate)} 적용") {
                                 finalAmount.setTextAndPlaceCursorAtEnd(estimate.toString())
                             }
@@ -179,8 +218,12 @@ fun SavingsEditScreen(
                     }
                 }
                 if (draft.finalAmount <= 0) {
-                    Text("저장하려면 만기 금액을 입력해 주세요.", Modifier.padding(horizontal = 4.dp),
-                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    Text(
+                        "저장하려면 만기 금액을 입력해 주세요.",
+                        Modifier.padding(horizontal = 4.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
                 } else if (status != null && !draft.canSave()) {
                     Text("금액과 이율을 확인해 주세요.", color = colors.error, style = MaterialTheme.typography.bodySmall)
                 }
@@ -188,8 +231,13 @@ fun SavingsEditScreen(
                     Spacer(Modifier.height(4.dp))
                     SectionTitle("만기 예상")
                     GroupCard {
-                        val remaining = status.totalCount - status.paidCount
-                        DetailRow("예상 원금", Format.won(status.estimatedPrincipal + remaining * draft.monthlyAmount))
+                        val remaining = (status.totalCount - status.paidCount).coerceAtLeast(0)
+                        val projectedPrincipal = projectedPrincipalAtMaturity(
+                            estimatedPrincipal = status.estimatedPrincipal,
+                            remainingCount = remaining,
+                            monthlyAmount = draft.monthlyAmount,
+                        )
+                        DetailRow("예상 원금", Format.won(projectedPrincipal))
                         Hairline()
                         DetailRow("예상 세후 이자", if (draft.finalAmount > 0) Format.won(status.expectedInterest) else "만기 금액 입력 전")
                         Hairline()
@@ -198,6 +246,12 @@ fun SavingsEditScreen(
                         val day = start.dayOfMonth
                         val schedule = "매월 ${day}일" + if (day > 28) " (없는 달은 말일)" else ""
                         DetailRow("납입 일정", "$schedule · ${Format.compactWon(draft.monthlyAmount)}")
+                        Hairline()
+                        UpcomingDepositsInsight(upcoming = upcoming, isMatured = status.isMatured, today = today)
+                        if (milestones.isNotEmpty()) {
+                            Hairline()
+                            MilestoneTimelineInsight(milestones = milestones, today = today)
+                        }
                     }
                 }
                 if (onDelete != null) {
@@ -211,20 +265,155 @@ fun SavingsEditScreen(
         }
     }
     if (confirmDelete && onDelete != null) {
-        Dialog(onDismissRequest = { confirmDelete = false }) {
-            GroupCard(Modifier.widthIn(max = 320.dp)) {
-                Text("적금을 삭제할까요?", Modifier.fillMaxWidth().padding(top = 22.dp, start = 16.dp, end = 16.dp),
-                    style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-                Text("‘${initial?.name.orEmpty()}’의 저축 기록이 삭제돼요.",
-                    Modifier.fillMaxWidth().padding(16.dp), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
-                Hairline(inset = 0.dp)
-                Row {
-                    TextButton(onClick = { confirmDelete = false }, Modifier.weight(1f)) { Text("취소", color = colors.secondary) }
-                    TextButton(onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                        confirmDelete = false
-                        onDelete()
-                    }, Modifier.weight(1f)) { Text("삭제", color = colors.error) }
+        DeleteSavingsDialog(
+            savingsName = initial?.name,
+            onDismiss = { confirmDelete = false },
+            onConfirm = {
+                confirmDelete = false
+                onDelete()
+            },
+        )
+    }
+}
+
+@Composable
+private fun UpcomingDepositsInsight(
+    upcoming: List<LocalDate>,
+    isMatured: Boolean,
+    today: LocalDate,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("다가오는 납입", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            if (upcoming.isEmpty()) {
+                Text(
+                    if (isMatured) "만기 완료" else "남은 납입 없음",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (isMatured) colors.primary else colors.onSurfaceVariant,
+                )
+            } else {
+                Text(
+                    "최대 3회",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+        }
+        if (upcoming.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                upcoming.forEachIndexed { index, date ->
+                    val highlighted = index == 0
+                    Surface(
+                        shape = CircleShape,
+                        color = if (highlighted) colors.primaryContainer else colors.surfaceVariant,
+                        contentColor = if (highlighted) colors.onPrimaryContainer else colors.onSurface,
+                    ) {
+                        Text(
+                            formatInsightDate(date, today),
+                            Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MilestoneTimelineInsight(
+    milestones: List<SavingsMilestone>,
+    today: LocalDate,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("달성 마일스톤", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+        ) {
+            milestones.forEachIndexed { index, milestone ->
+                val prevReached = index > 0 && milestones[index - 1].reached && milestone.reached
+                val nextReached = index < milestones.lastIndex && milestone.reached && milestones[index + 1].reached
+                Column(
+                    Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .height(2.dp)
+                                .background(
+                                    when {
+                                        index == 0 -> Color.Transparent
+                                        prevReached -> colors.primary
+                                        else -> colors.surfaceVariant
+                                    },
+                                ),
+                        )
+                        Box(
+                            Modifier
+                                .size(10.dp)
+                                .background(
+                                    if (milestone.reached) colors.primary else colors.surfaceVariant,
+                                    CircleShape,
+                                ),
+                        )
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .height(2.dp)
+                                .background(
+                                    when {
+                                        index == milestones.lastIndex -> Color.Transparent
+                                        nextReached -> colors.primary
+                                        else -> colors.surfaceVariant
+                                    },
+                                ),
+                        )
+                    }
+                    Text(
+                        milestone.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (milestone.reached) colors.primary else colors.onSurface,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                    )
+                    val subtitle = when {
+                        milestone.reached && milestone.percent < 100 -> "달성"
+                        milestone.reached && milestone.targetDate != null -> formatInsightDate(milestone.targetDate, today)
+                        milestone.targetDate != null -> formatInsightDate(milestone.targetDate, today)
+                        else -> "—"
+                    }
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (milestone.reached) colors.primary else colors.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
