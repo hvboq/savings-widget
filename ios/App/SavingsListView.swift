@@ -11,9 +11,63 @@ struct SavingsListView: View {
     @State private var saves = 0
     @State private var deletes = 0
 
+    enum DeepLinkEffect: Equatable {
+        case ignored
+        case openNew
+        case openSavings(Savings)
+        case showPortfolio
+    }
+
+    static func newSavings(on today: CalendarDate) -> Savings {
+        Savings(name: "", startDate: today, maturityDate: today.plusMonths(12),
+                currentAmount: 0, currentAmountDate: today, monthlyAmount: 0, finalAmount: 0, interestRate: 0)
+    }
+
+    static func deletionDisplayName(for item: Savings) -> String {
+        item.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "적금" : item.name
+    }
+
+    static func resolveDeepLink(_ url: URL, items: [Savings]) -> DeepLinkEffect {
+        guard let route = SavingsDeepLink(url: url) else { return .ignored }
+        switch route {
+        case .add:
+            return .openNew
+        case .portfolio:
+            return .showPortfolio
+        case .savings(let id):
+            guard let item = items.first(where: { $0.id == id }) else { return .ignored }
+            return .openSavings(item)
+        }
+    }
+
+    @discardableResult
+    static func applyDeepLink(
+        _ url: URL,
+        items: [Savings],
+        today: CalendarDate,
+        editor: inout Savings?,
+        deletion: inout Savings?
+    ) -> Bool {
+        switch resolveDeepLink(url, items: items) {
+        case .ignored:
+            return false
+        case .openNew:
+            deletion = nil
+            editor = newSavings(on: today)
+            return true
+        case .showPortfolio:
+            deletion = nil
+            editor = nil
+            return true
+        case .openSavings(let item):
+            deletion = nil
+            editor = item
+            return true
+        }
+    }
+
     private func add() {
-        editor = Savings(name: "", startDate: today, maturityDate: today.plusMonths(12),
-                         currentAmount: 0, currentAmountDate: today, monthlyAmount: 0, finalAmount: 0, interestRate: 0)
+        editor = Self.newSavings(on: today)
     }
 
     var body: some View {
@@ -127,22 +181,11 @@ struct SavingsListView: View {
                    presenting: deletion) { item in
                 Button("삭제", role: .destructive) { store.delete(id: item.id); deletes += 1 }
                 Button("취소", role: .cancel) {}
-            } message: { Text("‘\($0.name)’의 적금 기록이 삭제돼요.") }
+            } message: { Text("‘\(Self.deletionDisplayName(for: $0))’의 적금 기록이 삭제돼요.") }
         }
         .onOpenURL { url in
             today = .today
-            deletion = nil
-            guard let route = SavingsDeepLink(url: url) else { return }
-            switch route {
-            case .add:
-                add()
-            case .portfolio:
-                editor = nil
-            case .savings(let id):
-                if let item = store.items.first(where: { $0.id == id }) {
-                    editor = item
-                }
-            }
+            Self.applyDeepLink(url, items: store.items, today: today, editor: &editor, deletion: &deletion)
         }
         .onChange(of: scenePhase) { _, phase in if phase == .active { today = .today } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in today = .today }

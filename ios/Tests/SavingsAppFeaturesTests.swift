@@ -22,16 +22,80 @@ final class SavingsAppFeaturesTests: XCTestCase {
         )
     }
 
-    func testInitialRateTextMatchesFormatRateNumberAndOmitsZero() {
+    func testInitialRateTextPreservesThreeDecimalsAndHandlesBoundaries() {
         XCTAssertEqual(SavingsEditView.initialRateText(for: 0), "")
         XCTAssertEqual(SavingsEditView.initialRateText(for: -0.0), "")
-        XCTAssertEqual(SavingsEditView.initialRateText(for: 4.0), "4")
-        XCTAssertEqual(SavingsEditView.initialRateText(for: 4.5), "4.5")
-        XCTAssertEqual(SavingsEditView.initialRateText(for: 3.255), "3.26")
-        XCTAssertEqual(SavingsEditView.initialRateText(for: 3.1500000000000004), "3.15")
-        XCTAssertEqual(SavingsEditView.initialRateText(for: 1.005), "1.01")
+        XCTAssertEqual(SavingsEditView.initialRateText(for: -1), "")
         XCTAssertEqual(SavingsEditView.initialRateText(for: .nan), "")
         XCTAssertEqual(SavingsEditView.initialRateText(for: .infinity), "")
+        XCTAssertEqual(SavingsEditView.initialRateText(for: -.infinity), "")
+        XCTAssertEqual(SavingsEditView.initialRateText(for: 4.0), "4")
+        XCTAssertEqual(SavingsEditView.initialRateText(for: 3.5), "3.5")
+        XCTAssertEqual(SavingsEditView.initialRateText(for: 3.25), "3.25")
+        XCTAssertEqual(SavingsEditView.initialRateText(for: 3.125), "3.125")
+        XCTAssertEqual(SavingsEditView.initialRateText(for: 12.340), "12.34")
+        XCTAssertEqual(SavingsEditView.initialRateText(for: 3.1500000000000004), "3.15")
+        XCTAssertEqual(SavingsEditView.initialRateText(for: 3.1255), "3.126")
+        XCTAssertEqual(SavingsEditView.initialRateText(for: 0.0004), "")
+        XCTAssertEqual(SavingsEditView.initialRateText(for: 0.0005), "0.001")
+    }
+
+    func testDeepLinkApplicationIgnoresInvalidURLsAndMissingIDsWithoutClearingAlerts() throws {
+        let first = makeSavings(id: "first", name: "청년 적금", current: 1_000_000)
+        let second = makeSavings(id: "second", name: "여행 적금", current: 2_000_000)
+        let items = [first, second]
+
+        var editor: Savings? = first
+        var deletion: Savings? = second
+
+        // 유효하지 않은 URL은 editor와 deletion 상태를 건드리지 않는다.
+        let invalidURLs = [
+            "https://portfolio",
+            "savingswidget://unknown",
+            "savingswidget://savings/",
+            "savingswidget://add?extra=1"
+        ]
+        for raw in invalidURLs {
+            let url = try XCTUnwrap(URL(string: raw))
+            XCTAssertEqual(SavingsListView.resolveDeepLink(url, items: items), .ignored, raw)
+            XCTAssertFalse(SavingsListView.applyDeepLink(url, items: items, today: today, editor: &editor, deletion: &deletion), raw)
+            XCTAssertEqual(editor, first)
+            XCTAssertEqual(deletion, second)
+        }
+
+        // 존재하지 않는 ID도 editor와 deletion 상태를 유지한다.
+        let missingURL = SavingsWidgetSupport.widgetURL(for: "missing-id")
+        XCTAssertEqual(SavingsListView.resolveDeepLink(missingURL, items: items), .ignored)
+        XCTAssertFalse(SavingsListView.applyDeepLink(missingURL, items: items, today: today, editor: &editor, deletion: &deletion))
+        XCTAssertEqual(editor, first)
+        XCTAssertEqual(deletion, second)
+
+        // 존재하는 ID로 전환하면 deletion을 닫고 새 적금을 연다.
+        let secondURL = SavingsWidgetSupport.widgetURL(for: second.id)
+        XCTAssertTrue(SavingsListView.applyDeepLink(secondURL, items: items, today: today, editor: &editor, deletion: &deletion))
+        XCTAssertEqual(editor, second)
+        XCTAssertNil(deletion)
+
+        // portfolio URL은 열려 있는 시트와 삭제 알림을 모두 닫는다.
+        deletion = first
+        XCTAssertTrue(SavingsListView.applyDeepLink(SavingsWidgetSupport.portfolioURL, items: items, today: today, editor: &editor, deletion: &deletion))
+        XCTAssertNil(editor)
+        XCTAssertNil(deletion)
+
+        // add URL은 삭제 알림을 닫고 새 초안을 생성한다.
+        deletion = first
+        XCTAssertTrue(SavingsListView.applyDeepLink(SavingsWidgetSupport.widgetURL(for: nil), items: items, today: today, editor: &editor, deletion: &deletion))
+        XCTAssertNil(deletion)
+        let created = try XCTUnwrap(editor)
+        XCTAssertEqual(created.startDate, today)
+        XCTAssertEqual(created.maturityDate, today.plusMonths(12))
+        XCTAssertFalse(items.contains { $0.id == created.id })
+    }
+
+    func testListDeletionDisplayNameFallsBackForBlankNames() {
+        XCTAssertEqual(SavingsListView.deletionDisplayName(for: makeSavings(id: "1", name: "", current: 0)), "적금")
+        XCTAssertEqual(SavingsListView.deletionDisplayName(for: makeSavings(id: "2", name: "  \n\t ", current: 0)), "적금")
+        XCTAssertEqual(SavingsListView.deletionDisplayName(for: makeSavings(id: "3", name: "청년 적금", current: 0)), "청년 적금")
     }
 
     func testPreviewSizesIncludeSmallMediumAndLargeDimensions() {

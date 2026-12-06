@@ -16,7 +16,15 @@ struct SavingsEditView: View {
     private static let amountLimit: Int64 = 9_999_999_999_999
 
     static func initialRateText(for rate: Double) -> String {
-        rate == 0 ? "" : Format.rateNumber(rate)
+        guard rate > 0, rate.isFinite else { return "" }
+        let raw = String(rate)
+        guard var decimal = Decimal(string: raw, locale: Format.us), !decimal.isNaN else {
+            return Format.rateNumber(rate)
+        }
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &decimal, 3, .plain)
+        guard rounded > 0 else { return "" }
+        return NSDecimalNumber(decimal: rounded).stringValue
     }
 
     init(item: Savings, existing: Bool, today: CalendarDate, onSave: @escaping (Savings) -> Void, onDelete: @escaping () -> Void) {
@@ -184,6 +192,8 @@ struct SavingsEditView: View {
                             }
                             Text(milestone.kind.title)
                                 .font(.caption2.bold())
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                         }
                         .foregroundStyle(milestone.isReached ? CupertinoPalette.onGreenContainer : CupertinoPalette.secondary)
                         Text(milestoneValueText(milestone))
