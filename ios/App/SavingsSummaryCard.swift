@@ -11,11 +11,195 @@ struct SavingsSnapshot: Identifiable {
     }
 }
 
+enum SavingsFilter: String, CaseIterable, Identifiable, Sendable {
+    case all = "전체"
+    case active = "진행중"
+    case matured = "만기"
+
+    var id: Self { self }
+
+    func matches(_ record: SavingsSnapshot) -> Bool {
+        switch self {
+        case .all: true
+        case .active: !record.status.isMatured
+        case .matured: record.status.isMatured
+        }
+    }
+}
+
+enum SavingsSortOrder: String, CaseIterable, Identifiable, Sendable {
+    case stored = "기본순"
+    case maturitySoon = "만기 임박순"
+    case amountDesc = "금액순"
+    case progressDesc = "진행률순"
+
+    var id: Self { self }
+
+    var systemImage: String {
+        switch self {
+        case .stored: "list.bullet"
+        case .maturitySoon: "calendar.badge.clock"
+        case .amountDesc: "wonsign.circle"
+        case .progressDesc: "chart.bar.fill"
+        }
+    }
+
+    func sort(_ records: [SavingsSnapshot]) -> [SavingsSnapshot] {
+        switch self {
+        case .stored:
+            return records
+        case .maturitySoon:
+            return records.sorted { lhs, rhs in
+                if lhs.status.isMatured != rhs.status.isMatured {
+                    return !lhs.status.isMatured
+                }
+                if lhs.status.isMatured {
+                    return lhs.status.daysToMaturity > rhs.status.daysToMaturity
+                }
+                return lhs.status.daysToMaturity < rhs.status.daysToMaturity
+            }
+        case .amountDesc:
+            return records.sorted { $0.status.displayAmount > $1.status.displayAmount }
+        case .progressDesc:
+            return records.sorted { $0.status.progress > $1.status.progress }
+        }
+    }
+}
+
+struct SavingsMilestone: Identifiable, Equatable, Sendable {
+    enum Kind: Int, CaseIterable, Sendable {
+        case quarter = 25
+        case half = 50
+        case threeQuarters = 75
+        case maturity = 100
+
+        var title: String {
+            switch self {
+            case .quarter: "25%"
+            case .half: "50%"
+            case .threeQuarters: "75%"
+            case .maturity: "만기"
+            }
+        }
+
+        var ratio: Decimal {
+            Decimal(rawValue) / Decimal(100)
+        }
+    }
+
+    let kind: Kind
+    let targetAmount: Int64?
+    let expectedDate: CalendarDate?
+    let isReached: Bool
+    var id: Int { kind.rawValue }
+}
+
+struct UpcomingDeposit: Identifiable, Equatable, Sendable {
+    let installment: Int
+    let date: CalendarDate
+    let projectedAmount: Int64?
+    var id: Int { installment }
+}
+
+struct SavingsScheduleInsight: Equatable, Sendable {
+    let milestones: [SavingsMilestone]
+    let upcomingDeposits: [UpcomingDeposit]
+    let remainingDepositCount: Int
+    let isMatured: Bool
+
+    init(_ savings: Savings, today: CalendarDate) {
+        let dates = SavingsCalculator.depositDates(savings.startDate, savings.maturityDate)
+        let status = SavingsCalculator.status(savings, today)
+        let remaining = dates.dropFirst(status.paidCount)
+        remainingDepositCount = remaining.count
+        isMatured = status.isMatured
+
+        let principalDecimal = Decimal(status.estimatedPrincipal)
+        let monthlyDecimal = Decimal(savings.monthlyAmount)
+
+        milestones = SavingsMilestone.Kind.allCases.map { kind in
+            if kind == .maturity {
+                return SavingsMilestone(
+                    kind: kind,
+                    targetAmount: savings.finalAmount > 0 ? savings.finalAmount : nil,
+                    expectedDate: savings.maturityDate,
+                    isReached: status.isMatured
+                )
+            }
+            guard savings.finalAmount > 0 else {
+                return SavingsMilestone(
+                    kind: kind,
+                    targetAmount: nil,
+                    expectedDate: nil,
+                    isReached: status.isMatured
+                )
+            }
+            let targetDecimal = Decimal(savings.finalAmount) * kind.ratio
+            let targetAmount = Self.roundedInt64(targetDecimal)
+            if status.isMatured || principalDecimal >= targetDecimal {
+                return SavingsMilestone(
+                    kind: kind,
+                    targetAmount: targetAmount,
+                    expectedDate: nil,
+                    isReached: true
+                )
+            }
+            var foundDate: CalendarDate?
+            if savings.monthlyAmount > 0 {
+                var projected = principalDecimal
+                for date in remaining {
+                    projected += monthlyDecimal
+                    if projected >= targetDecimal {
+                        foundDate = date
+                        break
+                    }
+                }
+            }
+            return SavingsMilestone(
+                kind: kind,
+                targetAmount: targetAmount,
+                expectedDate: foundDate ?? savings.maturityDate,
+                isReached: false
+            )
+        }
+
+        upcomingDeposits = remaining.indices.prefix(3).enumerated().map { offset, index in
+            let projected: Int64?
+            if savings.monthlyAmount > 0 {
+                let total = principalDecimal + monthlyDecimal * Decimal(offset + 1)
+                projected = Self.exactInt64(total)
+            } else {
+                projected = nil
+            }
+            return UpcomingDeposit(installment: index + 1, date: dates[index], projectedAmount: projected)
+        }
+    }
+
+    static func compactDate(_ date: CalendarDate) -> String {
+        String(format: "%02d.%02d.%02d", abs(date.year) % 100, date.month, date.day)
+    }
+
+    private static func roundedInt64(_ value: Decimal) -> Int64? {
+        var input = value
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &input, 0, .plain)
+        return exactInt64(rounded)
+    }
+
+    private static func exactInt64(_ value: Decimal) -> Int64? {
+        guard value >= Decimal(0), value <= Decimal(Int64.max) else { return nil }
+        return NSDecimalNumber(decimal: value).int64Value
+    }
+}
+
 struct PortfolioSummary {
     let current: Decimal
     let goal: Decimal
     let interest: Decimal
     let progress: Double
+    let totalCount: Int
+    let maturedCount: Int
+    var activeCount: Int { totalCount - maturedCount }
     let nextDeposit: CalendarDate?
     let nextMaturity: CalendarDate?
 
@@ -23,6 +207,8 @@ struct PortfolioSummary {
         current = records.reduce(0) { $0 + Decimal($1.status.displayAmount) }
         goal = records.reduce(0) { $0 + Decimal($1.savings.finalAmount) }
         interest = records.reduce(0) { $0 + Decimal($1.status.expectedInterest) }
+        totalCount = records.count
+        maturedCount = records.filter(\.status.isMatured).count
         if goal > 0 {
             progress = min(max(NSDecimalNumber(decimal: current / goal).doubleValue, 0), 1)
         } else {
@@ -55,16 +241,35 @@ struct SavingsSummaryCard: View {
 
     private func won(_ amount: Decimal) -> String { amount.formatted(.number.locale(Format.us)) + "원" }
 
+    private var statusBadgeText: String {
+        if summary.activeCount > 0 && summary.maturedCount > 0 {
+            return "진행 \(summary.activeCount) · 만기 \(summary.maturedCount)"
+        }
+        if summary.maturedCount > 0 {
+            return "만기 \(summary.maturedCount)개"
+        }
+        return "총 \(summary.totalCount)개"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Label("총 현재 예상 금액", systemImage: "wallet.bifold")
-                .font(.subheadline.weight(.semibold))
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Label("총 현재 예상 금액", systemImage: "wallet.bifold")
+                    .font(.subheadline.weight(.semibold))
+                Spacer(minLength: 4)
+                Text(statusBadgeText)
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(CupertinoPalette.onGreenContainer.opacity(0.1), in: .capsule)
+            }
             Text(won(summary.current))
                 .font(.system(.largeTitle, design: .rounded, weight: .bold))
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
                 .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 7) {
-                ProgressView(value: summary.progress)
+                ProgressView(value: SavingsWidgetSupport.clampedProgress(summary.progress))
                     .tint(CupertinoPalette.green)
                     .accessibilityLabel("전체 진행률")
                 HStack(alignment: .firstTextBaseline) {

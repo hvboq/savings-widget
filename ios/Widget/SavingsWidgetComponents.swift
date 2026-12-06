@@ -51,11 +51,12 @@ struct WidgetProgressBar: View {
     let progress: Double
 
     var body: some View {
+        let clamped = SavingsWidgetSupport.clampedProgress(progress)
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
                 Capsule().fill(mode == .fullColor ? CupertinoPalette.track : Color.primary.opacity(0.22))
                 Capsule().fill(mode == .fullColor ? CupertinoPalette.green : Color.primary)
-                    .frame(width: proxy.size.width * progress)
+                    .frame(width: max(0, proxy.size.width) * clamped)
                     .widgetAccentable()
             }
         }

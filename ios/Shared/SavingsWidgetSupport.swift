@@ -1,6 +1,39 @@
 import Foundation
 
+enum SavingsDeepLink: Equatable, Sendable {
+    case add
+    case savings(id: String)
+    case portfolio
+
+    init?(url: URL) {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme?.lowercased() == "savingswidget",
+              parts.user == nil, parts.password == nil, parts.port == nil,
+              parts.query == nil, parts.fragment == nil else { return nil }
+        let path = parts.percentEncodedPath
+        switch parts.host?.lowercased() {
+        case "add" where path.isEmpty:
+            self = .add
+        case "portfolio" where path.isEmpty:
+            self = .portfolio
+        case "savings" where path.hasPrefix("/"):
+            let segment = path.dropFirst()
+            guard !segment.isEmpty, !segment.contains("/"),
+                  let id = segment.removingPercentEncoding else { return nil }
+            self = .savings(id: id)
+        default:
+            return nil
+        }
+    }
+}
+
 enum SavingsWidgetSupport {
+    static let portfolioURL = URL(string: "savingswidget://portfolio")!
+
+    static func clampedProgress(_ progress: Double) -> Double {
+        progress.isFinite ? min(max(progress, 0), 1) : 0
+    }
+
     static func resolveSavings(selectedID: String?, items: [Savings]) -> Savings? {
         items.first { $0.id == selectedID } ?? items.first
     }

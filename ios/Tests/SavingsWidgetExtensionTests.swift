@@ -180,4 +180,51 @@ final class SavingsWidgetExtensionTests: XCTestCase {
         XCTAssertEqual(summary.totalCount, 7)
         XCTAssertEqual(summary.topSavings.map(\.id), ["1", "3", "5", "0", "2"])
     }
+
+    func testPortfolioURLAndDeepLinkRouting() throws {
+        XCTAssertEqual(SavingsWidgetSupport.portfolioURL.absoluteString, "savingswidget://portfolio")
+        XCTAssertEqual(SavingsDeepLink(url: SavingsWidgetSupport.portfolioURL), .portfolio)
+        XCTAssertEqual(SavingsDeepLink(url: SavingsWidgetSupport.widgetURL(for: nil)), .add)
+        XCTAssertEqual(SavingsDeepLink(url: SavingsWidgetSupport.widgetURL(for: "youth-1")), .savings(id: "youth-1"))
+
+        let specialID = "적금/a? #%"
+        let specialURL = SavingsWidgetSupport.widgetURL(for: specialID)
+        XCTAssertEqual(SavingsDeepLink(url: specialURL), .savings(id: specialID))
+
+        XCTAssertEqual(SavingsDeepLink(url: try XCTUnwrap(URL(string: "SAVINGSWIDGET://PORTFOLIO"))), .portfolio)
+        XCTAssertEqual(SavingsDeepLink(url: try XCTUnwrap(URL(string: "SavingsWidget://Add"))), .add)
+        XCTAssertEqual(SavingsDeepLink(url: try XCTUnwrap(URL(string: "SavingsWidget://Savings/item-9"))), .savings(id: "item-9"))
+
+        let invalid = [
+            "https://portfolio",
+            "savingswidget://unknown",
+            "savingswidget://add/extra",
+            "savingswidget://portfolio/extra",
+            "savingswidget://savings",
+            "savingswidget://savings/",
+            "savingswidget://savings/a/b",
+            "savingswidget://add?ref=widget",
+            "savingswidget://portfolio#top",
+            "savingswidget://savings/id?x=1",
+            "savingswidget://user@add",
+            "savingswidget://add:8080"
+        ]
+        for raw in invalid {
+            XCTAssertNil(SavingsDeepLink(url: try XCTUnwrap(URL(string: raw))), raw)
+        }
+    }
+
+    func testClampedProgressHandlesBoundsAndNonFiniteValues() {
+        XCTAssertEqual(SavingsWidgetSupport.clampedProgress(0), 0)
+        XCTAssertEqual(SavingsWidgetSupport.clampedProgress(-0.0), 0)
+        XCTAssertEqual(SavingsWidgetSupport.clampedProgress(0.42), 0.42)
+        XCTAssertEqual(SavingsWidgetSupport.clampedProgress(1), 1)
+        XCTAssertEqual(SavingsWidgetSupport.clampedProgress(-0.5), 0)
+        XCTAssertEqual(SavingsWidgetSupport.clampedProgress(-999), 0)
+        XCTAssertEqual(SavingsWidgetSupport.clampedProgress(1.01), 1)
+        XCTAssertEqual(SavingsWidgetSupport.clampedProgress(100), 1)
+        XCTAssertEqual(SavingsWidgetSupport.clampedProgress(.nan), 0)
+        XCTAssertEqual(SavingsWidgetSupport.clampedProgress(.infinity), 0)
+        XCTAssertEqual(SavingsWidgetSupport.clampedProgress(-.infinity), 0)
+    }
 }

@@ -67,7 +67,7 @@ private struct SingleContent: View {
         case .accessoryInline:
             Text(SavingsWidgetSupport.inlineSummary(for: record))
         case .accessoryCircular:
-            Gauge(value: status.progress) {
+            Gauge(value: SavingsWidgetSupport.clampedProgress(status.progress)) {
                 Image(systemName: "wonsign").accessibilityHidden(true)
             } currentValueLabel: {
                 if status.isMatured {

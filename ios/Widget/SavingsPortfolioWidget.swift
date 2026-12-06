@@ -37,7 +37,9 @@ struct SavingsPortfolioWidget: Widget {
                 if entry.snapshot.totalCount == 0 {
                     WidgetEmptyView().widgetURL(SavingsWidgetSupport.widgetURL(for: nil))
                 } else {
-                    PortfolioContent(entry: entry).privacySensitive()
+                    PortfolioContent(entry: entry)
+                        .privacySensitive()
+                        .widgetURL(SavingsWidgetSupport.portfolioURL)
                 }
             }
             .containerBackground(CupertinoPalette.surface, for: .widget)
