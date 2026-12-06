@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -171,5 +173,47 @@ internal fun Suggestion(text: String, onClick: () -> Unit) {
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
     ) {
         Text(text, color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+@Composable
+internal fun DeleteSavingsDialog(
+    savingsName: String?,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
+    val displayName = deletionDisplayName(savingsName)
+    Dialog(onDismissRequest = onDismiss) {
+        GroupCard(Modifier.widthIn(max = 320.dp)) {
+            Text(
+                "적금을 삭제할까요?",
+                Modifier.fillMaxWidth().padding(top = 22.dp, start = 16.dp, end = 16.dp),
+                style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                "‘$displayName’의 저축 기록이 삭제돼요.",
+                Modifier.fillMaxWidth().padding(16.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+            )
+            Hairline(inset = 0.dp)
+            Row {
+                TextButton(onClick = onDismiss, Modifier.weight(1f)) {
+                    Text("취소", color = colors.secondary)
+                }
+                TextButton(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                        onConfirm()
+                    },
+                    Modifier.weight(1f),
+                ) {
+                    Text("삭제", color = colors.error)
+                }
+            }
+        }
     }
 }
