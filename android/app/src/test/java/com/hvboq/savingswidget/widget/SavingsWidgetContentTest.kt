@@ -1,8 +1,10 @@
 package com.hvboq.savingswidget.widget
 
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.glance.appwidget.testing.unit.runGlanceAppWidgetUnitTest
+import androidx.glance.testing.unit.hasContentDescriptionEqualTo
 import androidx.glance.testing.unit.hasText
 import androidx.glance.testing.unit.hasTextEqualTo
 import com.hvboq.savingswidget.model.Savings
@@ -291,6 +293,73 @@ class SavingsWidgetContentTest {
     }
 
     @Test
+    fun widgetSp_handlesNonFiniteAndBoundaryInputsSafely() {
+        val edgeScales = listOf(
+            Float.NaN,
+            Float.POSITIVE_INFINITY,
+            Float.NEGATIVE_INFINITY,
+            0f,
+            -2f,
+            1.3f,
+            20f,
+        )
+        for (scale in edgeScales) {
+            val sp = widgetSp(11f, fontScale = scale).value
+            assertTrue("scale=$scale -> $sp", sp.isFinite() && sp >= 1f)
+        }
+        assertEquals(11f, widgetSp(11f, fontScale = Float.NaN).value, 0f)
+        assertEquals(11f, widgetSp(11f, fontScale = Float.POSITIVE_INFINITY).value, 0f)
+        assertEquals(11f, widgetSp(11f, fontScale = Float.NEGATIVE_INFINITY).value, 0f)
+        assertEquals(11f, widgetSp(11f, fontScale = 0f).value, 0f)
+        assertEquals(11f, widgetSp(11f, fontScale = -2f).value, 0f)
+        assertEquals(11f * (1.05f / 1.3f), widgetSp(11f, fontScale = 1.3f).value, 1e-4f)
+
+        for (badBase in listOf(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, 0f, -5f)) {
+            val sp = widgetSp(badBase, fontScale = 1.3f, maxEffectiveScale = badBase).value
+            assertTrue("base=$badBase -> $sp", sp.isFinite() && sp >= 1f)
+        }
+    }
+
+    @Test
+    fun fittedFontSize_handlesNonFiniteReversedRangeAndInvalidWidthsSafely() {
+        val edgeScales = listOf(
+            Float.NaN,
+            Float.POSITIVE_INFINITY,
+            Float.NEGATIVE_INFINITY,
+            0f,
+            -2f,
+            1.3f,
+            12f, // fontScale > max (11.5f)
+        )
+        for (scale in edgeScales) {
+            val normal = fittedFontSize("12,300,000원", 140.dp, max = 11.5f, fontScale = scale).value
+            assertTrue("normal scale=$scale -> $normal", normal.isFinite() && normal >= 1f)
+            val empty = fittedFontSize("", 140.dp, max = 11.5f, fontScale = scale).value
+            assertTrue("empty scale=$scale -> $empty", empty.isFinite() && empty >= 1f)
+        }
+        // fontScale > max 시 범위 역전 없이 1f.sp로 안전하게 클램핑된다.
+        assertEquals(1f, fittedFontSize("12,300,000원", 140.dp, max = 11.5f, fontScale = 12f).value, 0f)
+        assertEquals(1f, fittedFontSize("", 140.dp, max = 11.5f, fontScale = 12f).value, 0f)
+
+        val badWidths = listOf(
+            Dp(Float.NaN),
+            Dp(Float.POSITIVE_INFINITY),
+            Dp(Float.NEGATIVE_INFINITY),
+            0.dp,
+            (-10).dp,
+        )
+        for (width in badWidths) {
+            val sp = fittedFontSize("12,300,000원", width, max = 18f, fontScale = 1.3f).value
+            assertEquals("width=$width", 1f, sp, 0f)
+        }
+
+        for (badMax in listOf(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, 0f, -4f)) {
+            val sp = fittedFontSize("12,300,000원", 140.dp, max = badMax, fontScale = 1.3f).value
+            assertEquals("max=$badMax", 1f, sp, 0f)
+        }
+    }
+
+    @Test
     fun progressBar_clampsOutOfRangeValuesSafely() = runGlanceAppWidgetUnitTest {
         setAppWidgetSize(DpSize(160.dp, 160.dp))
         provideComposable {
@@ -299,5 +368,22 @@ class SavingsWidgetContentTest {
                 WidgetProgressBar(progress = 1.8, width = 120.dp)
             }
         }
+
+        onNode(hasContentDescriptionEqualTo("진행률 0%")).assertExists()
+        onNode(hasContentDescriptionEqualTo("진행률 100%")).assertExists()
+    }
+
+    @Test
+    fun progressBar_clampsNonFiniteValuesToZeroPercent() = runGlanceAppWidgetUnitTest {
+        setAppWidgetSize(DpSize(160.dp, 160.dp))
+        provideComposable {
+            SavingsWidgetTheme {
+                WidgetProgressBar(progress = Double.NaN, width = 120.dp)
+                WidgetProgressBar(progress = Double.POSITIVE_INFINITY, width = Dp(Float.NaN))
+                WidgetProgressBar(progress = Double.NEGATIVE_INFINITY, width = Dp(Float.POSITIVE_INFINITY))
+            }
+        }
+
+        onAllNodes(hasContentDescriptionEqualTo("진행률 0%")).assertCountEquals(3)
     }
 }

@@ -169,9 +169,12 @@ internal fun widgetTapAction(context: Context, uri: Uri): Action =
 
 /** 고정 크기 위젯에서 시스템 글꼴 확대(fontScale)로 텍스트가 잘리지 않도록 유효 배율을 제한한다. */
 internal fun widgetSp(baseSp: Float, fontScale: Float = 1f, maxEffectiveScale: Float = 1.05f): TextUnit {
-    val scale = fontScale.coerceAtLeast(1f)
-    val effectiveScale = scale.coerceAtMost(maxEffectiveScale)
-    return (baseSp * effectiveScale / scale).coerceAtLeast(1f).sp
+    val safeBase = if (baseSp.isFinite()) baseSp.coerceAtLeast(1f) else 1f
+    val scale = if (fontScale.isFinite()) fontScale.coerceAtLeast(1f) else 1f
+    val safeMaxScale = if (maxEffectiveScale.isFinite()) maxEffectiveScale.coerceAtLeast(1f) else 1f
+    val effectiveScale = scale.coerceAtMost(safeMaxScale)
+    val result = safeBase * (effectiveScale / scale)
+    return (if (result.isFinite()) result.coerceAtLeast(1f) else 1f).sp
 }
 
 @Composable
@@ -395,10 +398,11 @@ private fun AmountLabel(status: SavingsStatus, fontScale: Float) {
 
 @Composable
 internal fun WidgetProgressBar(progress: Double, width: Dp, height: Dp = 6.dp) {
-    val clamped = progress.coerceIn(0.0, 1.0)
-    val safeWidth = width.coerceAtLeast(0.dp)
+    val clamped = if (progress.isFinite()) progress.coerceIn(0.0, 1.0) else 0.0
+    val safeWidth = if (width.value.isFinite()) width.coerceAtLeast(0.dp) else 0.dp
+    val safeHeight = if (height.value.isFinite()) height.coerceAtLeast(0.dp) else 0.dp
     Box(
-        GlanceModifier.fillMaxWidth().height(height)
+        GlanceModifier.fillMaxWidth().height(safeHeight)
             .roundedBackground(GlanceTheme.colors.surfaceVariant, WidgetCornerStyle.Bar)
             .semantics { contentDescription = "진행률 ${Format.percent(clamped)}" },
     ) {
@@ -406,7 +410,7 @@ internal fun WidgetProgressBar(progress: Double, width: Dp, height: Dp = 6.dp) {
             Box(
                 GlanceModifier
                     .width(safeWidth * clamped.toFloat())
-                    .height(height)
+                    .height(safeHeight)
                     .roundedBackground(GlanceTheme.colors.primary, WidgetCornerStyle.Bar),
             ) {}
         }
@@ -474,7 +478,10 @@ internal fun fittedFontSize(
     max: Float,
     fontScale: Float = 1f,
 ): TextUnit {
-    val scale = fontScale.coerceAtLeast(1f)
+    val scale = if (fontScale.isFinite()) fontScale.coerceAtLeast(1f) else 1f
+    val safeMax = if (max.isFinite()) max.coerceAtLeast(1f) else 1f
+    val upper = (safeMax / scale).coerceAtLeast(1f)
+    if (!availableWidth.value.isFinite() || availableWidth.value <= 0f) return 1f.sp
     val em = text.sumOf { c ->
         when {
             c.isDigit() -> 0.6
@@ -483,6 +490,7 @@ internal fun fittedFontSize(
             else -> 1.0
         }
     }
-    if (em <= 0.0) return (max / scale).coerceAtLeast(1f).sp
-    return (availableWidth.value * 0.92f / (em.toFloat() * scale)).coerceIn(1f, max / scale).sp
+    if (em <= 0.0) return upper.coerceIn(1f, upper).sp
+    val raw = availableWidth.value * 0.92f / (em.toFloat() * scale)
+    return (if (raw.isFinite()) raw.coerceIn(1f, upper) else upper).sp
 }
