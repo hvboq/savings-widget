@@ -4,15 +4,12 @@ struct SavingsListView: View {
     @ObservedObject var store: SavingsStore
     @Environment(\.scenePhase) private var scenePhase
     @State private var today = CalendarDate.today
-    @State private var filter = Filter.all
+    @State private var filter = SavingsFilter.all
+    @State private var sortOrder = SavingsSortOrder.stored
     @State private var editor: Savings?
     @State private var deletion: Savings?
     @State private var saves = 0
     @State private var deletes = 0
-
-    private enum Filter: String, CaseIterable {
-        case all = "전체", active = "진행중", matured = "만기"
-    }
 
     private func add() {
         editor = Savings(name: "", startDate: today, maturityDate: today.plusMonths(12),
@@ -21,7 +18,7 @@ struct SavingsListView: View {
 
     var body: some View {
         let records = store.items.map { SavingsSnapshot($0, today: today) }
-        let filtered = records.filter { filter == .all || $0.status.isMatured == (filter == .matured) }
+        let filtered = sortOrder.sort(records.filter { filter.matches($0) })
         NavigationStack {
             List {
                 if records.isEmpty {
@@ -37,10 +34,23 @@ struct SavingsListView: View {
                             .listRowInsets(EdgeInsets())
                     }
                     Section {
-                        Picker("진행 상태", selection: $filter) {
-                            ForEach(Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        VStack(spacing: 10) {
+                            Picker("진행 상태", selection: $filter) {
+                                ForEach(SavingsFilter.allCases) { Text($0.rawValue).tag($0) }
+                            }
+                            .pickerStyle(.segmented)
+                            if sortOrder != .stored {
+                                HStack(spacing: 6) {
+                                    Label("\(sortOrder.rawValue)으로 정렬됨", systemImage: sortOrder.systemImage)
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(CupertinoPalette.secondary)
+                                    Spacer(minLength: 4)
+                                    Button("기본순") { sortOrder = .stored }
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .padding(.horizontal, 4)
+                            }
                         }
-                        .pickerStyle(.segmented)
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets())
                     }
@@ -80,6 +90,21 @@ struct SavingsListView: View {
             .navigationTitle("내 적금")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
+                if !records.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Picker("정렬 기준", selection: $sortOrder) {
+                                ForEach(SavingsSortOrder.allCases) { order in
+                                    Label(order.rawValue, systemImage: order.systemImage).tag(order)
+                                }
+                            }
+                        } label: {
+                            Label("정렬", systemImage: sortOrder == .stored ? "arrow.up.arrow.down.circle" : "arrow.up.arrow.down.circle.fill")
+                        }
+                        .accessibilityLabel("적금 정렬")
+                        .accessibilityValue(sortOrder.rawValue)
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("적금 추가", systemImage: "plus", action: add)
                 }
@@ -96,6 +121,7 @@ struct SavingsListView: View {
                                     deletes += 1
                                     editor = nil
                                 })
+                    .id(item.id)
             }
             .alert("적금을 삭제할까요?", isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
                    presenting: deletion) { item in
@@ -104,22 +130,18 @@ struct SavingsListView: View {
             } message: { Text("‘\($0.name)’의 적금 기록이 삭제돼요.") }
         }
         .onOpenURL { url in
-            guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-                  parts.scheme?.lowercased() == "savingswidget",
-                  parts.user == nil, parts.password == nil, parts.port == nil,
-                  parts.query == nil, parts.fragment == nil else { return }
-            let path = parts.percentEncodedPath
-            switch parts.host?.lowercased() {
-            case "add" where path.isEmpty:
+            today = .today
+            deletion = nil
+            guard let route = SavingsDeepLink(url: url) else { return }
+            switch route {
+            case .add:
                 add()
-            case "savings" where path.hasPrefix("/"):
-                let segment = path.dropFirst()
-                if !segment.isEmpty, !segment.contains("/"), let id = segment.removingPercentEncoding,
-                   let item = store.items.first(where: { $0.id == id }) {
+            case .portfolio:
+                editor = nil
+            case .savings(let id):
+                if let item = store.items.first(where: { $0.id == id }) {
                     editor = item
                 }
-            default:
-                break
             }
         }
         .onChange(of: scenePhase) { _, phase in if phase == .active { today = .today } }
@@ -127,6 +149,7 @@ struct SavingsListView: View {
         .sensoryFeedback(.success, trigger: saves)
         .sensoryFeedback(.warning, trigger: deletes)
         .sensoryFeedback(.selection, trigger: filter)
+        .sensoryFeedback(.selection, trigger: sortOrder)
     }
 
     private var emptyPortfolio: some View {
@@ -186,7 +209,8 @@ private struct SavingsRow: View {
             Text(Format.won(status.displayAmount))
                 .font(.system(.title2, design: .rounded, weight: .bold))
                 .lineLimit(1).minimumScaleFactor(0.6)
-            ProgressView(value: status.progress).accessibilityLabel("적금 진행률")
+            ProgressView(value: SavingsWidgetSupport.clampedProgress(status.progress))
+                .accessibilityLabel("적금 진행률")
             HStack(alignment: .firstTextBaseline) {
                 Text("\(Format.percent(status.progress)) · \(status.paidCount)/\(status.totalCount)회")
                 Spacer(minLength: 6)
