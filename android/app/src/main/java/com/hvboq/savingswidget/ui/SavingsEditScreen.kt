@@ -1,6 +1,7 @@
 package com.hvboq.savingswidget.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.maxLengthTrim
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -46,6 +48,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.hvboq.savingswidget.R
 import com.hvboq.savingswidget.model.Format
 import com.hvboq.savingswidget.model.Savings
@@ -309,7 +312,7 @@ private fun UpcomingDepositsInsight(
         }
         if (upcoming.isNotEmpty()) {
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -341,80 +344,92 @@ private fun MilestoneTimelineInsight(
     val colors = MaterialTheme.colorScheme
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text("달성 마일스톤", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        Spacer(Modifier.height(4.dp))
         Row(
             Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Top,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             milestones.forEachIndexed { index, milestone ->
                 val prevReached = index > 0 && milestones[index - 1].reached && milestone.reached
                 val nextReached = index < milestones.lastIndex && milestone.reached && milestones[index + 1].reached
-                Column(
+                Row(
                     Modifier.weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .height(2.dp)
-                                .background(
-                                    when {
-                                        index == 0 -> Color.Transparent
-                                        prevReached -> colors.primary
-                                        else -> colors.surfaceVariant
-                                    },
-                                ),
-                        )
-                        Box(
-                            Modifier
-                                .size(10.dp)
-                                .background(
-                                    if (milestone.reached) colors.primary else colors.surfaceVariant,
-                                    CircleShape,
-                                ),
-                        )
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .height(2.dp)
-                                .background(
-                                    when {
-                                        index == milestones.lastIndex -> Color.Transparent
-                                        nextReached -> colors.primary
-                                        else -> colors.surfaceVariant
-                                    },
-                                ),
-                        )
-                    }
-                    Text(
-                        milestone.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (milestone.reached) colors.primary else colors.onSurface,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(2.dp)
+                            .background(
+                                when {
+                                    index == 0 -> Color.Transparent
+                                    prevReached -> colors.primary
+                                    else -> colors.surfaceVariant
+                                },
+                            ),
                     )
-                    val subtitle = when {
-                        milestone.reached && milestone.percent < 100 -> "달성"
-                        milestone.reached && milestone.targetDate != null -> formatInsightDate(milestone.targetDate, today)
-                        milestone.targetDate != null -> formatInsightDate(milestone.targetDate, today)
-                        else -> "—"
-                    }
-                    Text(
-                        subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (milestone.reached) colors.primary else colors.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Box(
+                        Modifier
+                            .size(10.dp)
+                            .background(
+                                if (milestone.reached) colors.primary else colors.surfaceVariant,
+                                CircleShape,
+                            ),
+                    )
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(2.dp)
+                            .background(
+                                when {
+                                    index == milestones.lastIndex -> Color.Transparent
+                                    nextReached -> colors.primary
+                                    else -> colors.surfaceVariant
+                                },
+                            ),
                     )
                 }
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            milestones.forEach { milestone ->
+                Text(
+                    milestone.label,
+                    Modifier.weight(1f).padding(horizontal = 2.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (milestone.reached) colors.primary else colors.onSurface,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                )
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            milestones.forEach { milestone ->
+                val subtitle = when {
+                    milestone.reached && milestone.percent < 100 -> "달성"
+                    milestone.reached && milestone.targetDate != null -> formatInsightDate(milestone.targetDate, today)
+                    milestone.targetDate != null -> formatInsightDate(milestone.targetDate, today)
+                    else -> "—"
+                }
+                Text(
+                    subtitle,
+                    Modifier.weight(1f).padding(horizontal = 2.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (milestone.reached) colors.primary else colors.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 12.sp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
