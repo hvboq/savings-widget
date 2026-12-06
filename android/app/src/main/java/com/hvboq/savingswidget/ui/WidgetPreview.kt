@@ -234,13 +234,14 @@ private fun PreviewLine(label: String, value: String) {
     ) {
         Text(
             label,
-            Modifier.weight(1f),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.labelSmall,
             maxLines = 1,
+            softWrap = false,
         )
         Text(
             value,
+            Modifier.weight(1f),
             style = MaterialTheme.typography.labelSmall,
             textAlign = TextAlign.End,
             maxLines = 1,

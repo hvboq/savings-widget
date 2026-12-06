@@ -20,6 +20,10 @@ import com.hvboq.savingswidget.ui.SavingsApp
 import com.hvboq.savingswidget.ui.SavingsTheme
 import com.hvboq.savingswidget.ui.createDeepLinkRequest
 
+/** 최근 앱(Recents)에서 재실행된 오래된 딥링크 Intent는 다시 소비하지 않는다. */
+internal fun shouldHandleDeepLinkIntent(flags: Int): Boolean =
+    (flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+
 class MainActivity : ComponentActivity() {
     private var pendingDeepLink by mutableStateOf<DeepLinkRequest?>(null)
 
@@ -30,7 +34,12 @@ class MainActivity : ComponentActivity() {
 
         // 최초 실행 시에만 런치 Intent의 딥링크를 읽고, 구성 변경 시에는 미소비 딥링크만 복원한다.
         pendingDeepLink = if (savedInstanceState == null) {
-            createDeepLinkRequest(intent?.dataString)
+            val launchIntent = intent
+            if (launchIntent != null && shouldHandleDeepLinkIntent(launchIntent.flags)) {
+                createDeepLinkRequest(launchIntent.dataString)
+            } else {
+                null
+            }
         } else {
             val savedId = savedInstanceState.getString(KEY_DEEP_LINK_ID)
             val savedUri = savedInstanceState.getString(KEY_DEEP_LINK_URI)
@@ -63,8 +72,10 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        createDeepLinkRequest(intent.dataString)?.let { request ->
-            pendingDeepLink = request
+        if (shouldHandleDeepLinkIntent(intent.flags)) {
+            createDeepLinkRequest(intent.dataString)?.let { request ->
+                pendingDeepLink = request
+            }
         }
     }
 

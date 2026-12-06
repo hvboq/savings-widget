@@ -1,10 +1,12 @@
 package com.hvboq.savingswidget.ui
 
+import android.content.Intent
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.insert
 import androidx.compose.ui.text.TextRange
 import com.hvboq.savingswidget.model.Savings
 import com.hvboq.savingswidget.model.SavingsCalculator
+import com.hvboq.savingswidget.shouldHandleDeepLinkIntent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -200,6 +202,30 @@ class SavingsUiTest {
         assertEquals(DeepLinkResolution.OpenEdit("a"), resolveDeepLink(SavingsDeepLink.Edit("a"), listOf(savings)))
         assertEquals(DeepLinkResolution.Ignore, resolveDeepLink(SavingsDeepLink.Edit("missing"), listOf(savings)))
         assertEquals(DeepLinkResolution.Ignore, resolveDeepLink(SavingsDeepLink.Edit("a"), emptyList()))
+    }
+
+    @Test fun deepLinkIntentGuardSkipsHistoryReplays() {
+        assertTrue(shouldHandleDeepLinkIntent(0))
+        assertTrue(shouldHandleDeepLinkIntent(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        assertFalse(shouldHandleDeepLinkIntent(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY))
+        assertFalse(
+            shouldHandleDeepLinkIntent(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY,
+            ),
+        )
+    }
+
+    @Test fun initialRateInputPreservesThreeDecimalsAndBlanksNonPositiveOrNonFinite() {
+        assertEquals("", initialRateInput(0.0))
+        assertEquals("", initialRateInput(-0.0))
+        assertEquals("", initialRateInput(-1.0))
+        assertEquals("", initialRateInput(Double.NaN))
+        assertEquals("", initialRateInput(Double.POSITIVE_INFINITY))
+        assertEquals("", initialRateInput(Double.NEGATIVE_INFINITY))
+        assertEquals("4", initialRateInput(4.0))
+        assertEquals("3.5", initialRateInput(3.5))
+        assertEquals("3.25", initialRateInput(3.25))
+        assertEquals("3.125", initialRateInput(3.125))
     }
 
     @Test fun editArithmeticPreventsOverflowAndFallbacksBlankDeleteName() {

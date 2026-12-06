@@ -63,6 +63,9 @@ import androidx.compose.ui.unit.sp
 import com.hvboq.savingswidget.R
 import com.hvboq.savingswidget.model.Format
 import com.hvboq.savingswidget.model.Savings
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 @Composable
@@ -81,12 +84,29 @@ fun SavingsListScreen(
     var filter by rememberSaveable { mutableStateOf(SavingsFilter.All) }
     var sort by rememberSaveable { mutableStateOf(SavingsSort.Default) }
     var pendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deletingIds by remember { mutableStateOf(emptySet<String>()) }
     val portfolio = remember(items, today) { items?.let { SavingsPortfolio(it, today) } }
     val visible = remember(portfolio, filter, sort) {
         portfolio?.visibleEntries(filter, sort).orEmpty()
     }
     val pendingDelete = pendingDeleteId?.let { id -> items?.firstOrNull { it.id == id } }
     val colors = MaterialTheme.colorScheme
+
+    LaunchedEffect(items) {
+        val currentIds = items?.mapTo(mutableSetOf()) { it.id }.orEmpty()
+        val remaining = deletingIds.intersect(currentIds)
+        if (remaining.size != deletingIds.size) {
+            deletingIds = remaining
+        }
+    }
+
+    // 비동기 삭제가 실패하거나 반영되지 않는 예외 상황에서도 카드가 영구 잠기지 않도록 보호한다.
+    LaunchedEffect(deletingIds) {
+        if (deletingIds.isNotEmpty()) {
+            delay(2_000L)
+            deletingIds = emptySet()
+        }
+    }
 
     Scaffold(
         containerColor = colors.background,
@@ -163,8 +183,13 @@ fun SavingsListScreen(
                             SwipeableSavingsCard(
                                 entry = entry,
                                 isPendingDelete = pendingDeleteId == entry.savings.id,
+                                isDeleting = entry.savings.id in deletingIds,
                                 onEdit = { onEdit(entry.savings) },
-                                onRequestDelete = { pendingDeleteId = entry.savings.id },
+                                onRequestDelete = {
+                                    if (entry.savings.id !in deletingIds) {
+                                        pendingDeleteId = entry.savings.id
+                                    }
+                                },
                             )
                         }
                         item {
@@ -187,6 +212,7 @@ fun SavingsListScreen(
             onDismiss = { pendingDeleteId = null },
             onConfirm = {
                 val target = pendingDelete
+                deletingIds = deletingIds + target.id
                 pendingDeleteId = null
                 onDelete(target)
             },
@@ -322,16 +348,26 @@ private fun PortfolioCard(portfolio: SavingsPortfolio, today: LocalDate) {
 private fun SwipeableSavingsCard(
     entry: SavingsEntry,
     isPendingDelete: Boolean,
+    isDeleting: Boolean,
     onEdit: () -> Unit,
     onRequestDelete: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
     val dismissState = rememberSwipeToDismissBoxState()
+    val keepDismissed = isPendingDelete || isDeleting
 
-    LaunchedEffect(isPendingDelete) {
-        if (!isPendingDelete && dismissState.currentValue != SwipeToDismissBoxValue.Settled) {
-            dismissState.reset()
+    LaunchedEffect(keepDismissed, dismissState.currentValue) {
+        if (!keepDismissed && dismissState.currentValue != SwipeToDismissBoxValue.Settled) {
+            try {
+                dismissState.reset()
+            } finally {
+                if (dismissState.currentValue != SwipeToDismissBoxValue.Settled) {
+                    withContext(NonCancellable) {
+                        dismissState.snapTo(SwipeToDismissBoxValue.Settled)
+                    }
+                }
+            }
         }
     }
 
@@ -340,8 +376,9 @@ private fun SwipeableSavingsCard(
         modifier = Modifier.clip(CupertinoTheme.groupShape),
         enableDismissFromStartToEnd = false,
         enableDismissFromEndToStart = true,
+        gesturesEnabled = !isDeleting,
         onDismiss = { direction ->
-            if (direction == SwipeToDismissBoxValue.EndToStart) {
+            if (direction == SwipeToDismissBoxValue.EndToStart && !keepDismissed) {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 onRequestDelete()
             }

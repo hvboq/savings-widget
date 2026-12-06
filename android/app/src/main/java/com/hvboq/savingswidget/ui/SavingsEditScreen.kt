@@ -50,6 +50,8 @@ import com.hvboq.savingswidget.R
 import com.hvboq.savingswidget.model.Format
 import com.hvboq.savingswidget.model.Savings
 import com.hvboq.savingswidget.model.SavingsCalculator
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
@@ -68,6 +70,12 @@ private val rateInput = InputTransformation {
 }
 
 private fun Long.toInput() = if (this == 0L) "" else toString()
+
+/** 편집 화면 이율 입력 필드의 초기 문자열 (소수 3자리 보존, 0 이하/비유한 값은 빈 문자열). */
+internal fun initialRateInput(rate: Double): String {
+    if (rate <= 0.0 || !rate.isFinite()) return ""
+    return BigDecimal.valueOf(rate).setScale(3, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+}
 
 internal fun moveStart(start: LocalDate, maturity: LocalDate, newStart: LocalDate): LocalDate {
     // 말일로 보정된 만기일도 같은 개월 수를 유지한다.
@@ -92,7 +100,7 @@ fun SavingsEditScreen(
     val name = rememberTextFieldState(initial?.name.orEmpty())
     val monthly = rememberTextFieldState(initial?.monthlyAmount?.toInput().orEmpty())
     val current = rememberTextFieldState(principal?.toInput().orEmpty())
-    val rate = rememberTextFieldState(initial?.interestRate?.let(Format::rateNumber).orEmpty())
+    val rate = rememberTextFieldState(initial?.interestRate?.let(::initialRateInput).orEmpty())
     val finalAmount = rememberTextFieldState(initial?.finalAmount?.toInput().orEmpty())
     var start by rememberSaveable { mutableStateOf(initial?.startDate ?: today) }
     var maturity by rememberSaveable { mutableStateOf(initial?.maturityDate ?: today.plusMonths(12)) }
