@@ -1,7 +1,10 @@
 package com.hvboq.savingswidget.widget
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import androidx.annotation.DrawableRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -10,18 +13,21 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.glance.ColorFilter
-import androidx.glance.ImageProvider
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
+import androidx.glance.ImageProvider
 import androidx.glance.LocalSize
+import androidx.glance.action.Action
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.SizeMode
+import androidx.glance.appwidget.action.actionStartActivity as actionStartIntentActivity
 import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
@@ -30,8 +36,8 @@ import androidx.glance.currentState
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
-import androidx.glance.layout.ContentScale
 import androidx.glance.layout.ColumnScope
+import androidx.glance.layout.ContentScale
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxHeight
@@ -40,9 +46,9 @@ import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.width
+import androidx.glance.material3.ColorProviders
 import androidx.glance.semantics.contentDescription
 import androidx.glance.semantics.semantics
-import androidx.glance.material3.ColorProviders
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextAlign
@@ -65,15 +71,18 @@ class SavingsAppWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repository = SavingsRepository(context)
         val initial = repository.getAll()
+        val fontScale = context.resources.configuration.fontScale
         provideContent {
             val items by repository.savings.collectAsState(initial)
             val selectedId = currentState(SAVINGS_ID_KEY)
-            currentState(REFRESH_KEY) // 자정 갱신 시 다시 그리기 위해 구독
+            currentState(REFRESH_KEY) // 자정·시간 변경 갱신 시 다시 그리기 위해 구독
+            val savings = resolveWidgetSavings(selectedId, items)
             SavingsWidgetTheme {
                 SavingsWidgetContent(
-                    // 선택한 적금이 없거나 삭제됐으면 첫 번째 적금을 보여준다.
-                    savings = items.firstOrNull { it.id == selectedId } ?: items.firstOrNull(),
+                    savings = savings,
                     today = LocalDate.now(),
+                    onClick = widgetTapAction(context, savingsDeepLinkUri(savings?.id)),
+                    fontScale = fontScale,
                 )
             }
         }
@@ -92,118 +101,204 @@ fun SavingsWidgetTheme(content: @Composable () -> Unit) {
     GlanceTheme(colors = WidgetColors, content = content)
 }
 
-private val PADDING = 14.dp
-private val ROW_LAYOUT_MAX_HEIGHT = 100.dp
-private val WIDE_LAYOUT_MIN_WIDTH = 280.dp
-private val INFO_COLUMN_WIDTH = 140.dp
+internal val WIDGET_PADDING = 14.dp
+internal val ROW_LAYOUT_MAX_HEIGHT = 100.dp
+internal val WIDE_LAYOUT_MIN_WIDTH = 280.dp
+internal val ROW_SIDE_MIN_WIDTH = 170.dp
+private val INFO_COLUMN_WIDTH = 144.dp
 private val ROW_SIDE_WIDTH = 54.dp
-private val ROW_SIDE_MIN_WIDTH = 170.dp
 
-// Android 12 미만에서는 RemoteViews가 cornerRadius를 지원하지 않아 둥근 drawable을 쓴다.
-private fun GlanceModifier.roundedBackground(color: ColorProvider, radius: Dp): GlanceModifier =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        background(color).cornerRadius(radius)
+internal enum class WidgetCornerStyle(
+    val radius: Dp,
+    @param:DrawableRes val fallbackDrawable: Int,
+) {
+    Card(22.dp, R.drawable.widget_bg_card),
+    Panel(12.dp, R.drawable.widget_bg_panel),
+    Pill(20.dp, R.drawable.widget_bg_pill),
+    Bar(3.dp, R.drawable.widget_bg_bar),
+}
+
+// 카드 외곽은 API 31+에서 시스템 위젯 모서리를 쓰고, 내부 패널·배지·막대는 모든 API에서 반경별 shape drawable로 선명하게 그린다.
+internal fun GlanceModifier.roundedBackground(
+    color: ColorProvider,
+    corner: WidgetCornerStyle,
+): GlanceModifier =
+    if (corner == WidgetCornerStyle.Card && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        background(color).cornerRadius(corner.radius)
     } else {
-        background(ImageProvider(R.drawable.widget_preview_background), ContentScale.FillBounds, ColorFilter.tint(color))
+        background(
+            ImageProvider(corner.fallbackDrawable),
+            ContentScale.FillBounds,
+            ColorFilter.tint(color),
+        )
     }
 
+internal fun resolveWidgetSavings(selectedId: String?, items: List<Savings>): Savings? =
+    items.firstOrNull { it.id == selectedId } ?: items.firstOrNull()
+
+internal fun savingsDeepLinkString(
+    savingsId: String?,
+    encodeSegment: (String) -> String = { Uri.encode(it) },
+): String =
+    if (savingsId == null) {
+        "savingswidget://add"
+    } else {
+        "savingswidget://savings/${encodeSegment(savingsId)}"
+    }
+
+internal fun savingsDeepLinkUri(savingsId: String?): Uri =
+    savingsDeepLinkString(savingsId).toUri()
+
+internal fun portfolioDeepLinkString(isEmpty: Boolean): String =
+    if (isEmpty) "savingswidget://add" else "savingswidget://portfolio"
+
+internal fun portfolioDeepLinkUri(isEmpty: Boolean): Uri =
+    portfolioDeepLinkString(isEmpty).toUri()
+
+internal fun widgetDeepLinkIntent(context: Context, uri: Uri): Intent =
+    Intent(Intent.ACTION_VIEW, uri)
+        .setClass(context, MainActivity::class.java)
+        .setFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP,
+        )
+
+internal fun widgetTapAction(context: Context, uri: Uri): Action =
+    actionStartIntentActivity(widgetDeepLinkIntent(context, uri))
+
+/** 고정 크기 위젯에서 시스템 글꼴 확대(fontScale)로 텍스트가 잘리지 않도록 유효 배율을 제한한다. */
+internal fun widgetSp(baseSp: Float, fontScale: Float = 1f, maxEffectiveScale: Float = 1.05f): TextUnit {
+    val safeBase = if (baseSp.isFinite()) baseSp.coerceAtLeast(1f) else 1f
+    val scale = if (fontScale.isFinite()) fontScale.coerceAtLeast(1f) else 1f
+    val safeMaxScale = if (maxEffectiveScale.isFinite()) maxEffectiveScale.coerceAtLeast(1f) else 1f
+    val effectiveScale = scale.coerceAtMost(safeMaxScale)
+    val result = safeBase * (effectiveScale / scale)
+    return (if (result.isFinite()) result.coerceAtLeast(1f) else 1f).sp
+}
+
 @Composable
-fun SavingsWidgetContent(savings: Savings?, today: LocalDate) {
+fun SavingsWidgetContent(
+    savings: Savings?,
+    today: LocalDate,
+    onClick: Action = actionStartActivity<MainActivity>(),
+    fontScale: Float = 1f,
+) {
     val size = LocalSize.current
     Box(
         modifier = GlanceModifier
             .fillMaxSize()
-            .roundedBackground(GlanceTheme.colors.surface, 22.dp)
+            .roundedBackground(GlanceTheme.colors.surface, WidgetCornerStyle.Card)
             .appWidgetBackground()
-            .clickable(actionStartActivity<MainActivity>()),
+            .clickable(onClick),
     ) {
         if (savings == null) {
-            EmptyContent()
+            WidgetEmptyContent(fontScale)
         } else {
             val status = SavingsCalculator.status(savings, today)
             when {
-                size.height < ROW_LAYOUT_MAX_HEIGHT -> RowContent(savings, status, size)
-                size.width >= WIDE_LAYOUT_MIN_WIDTH -> WideContent(savings, status, size)
-                else -> SmallContent(savings, status, size)
+                size.height < ROW_LAYOUT_MAX_HEIGHT -> RowContent(savings, status, size, fontScale)
+                size.width >= WIDE_LAYOUT_MIN_WIDTH -> WideContent(savings, status, size, fontScale)
+                else -> SmallContent(savings, status, size, fontScale)
             }
         }
     }
 }
 
 @Composable
-private fun SmallContent(savings: Savings, status: SavingsStatus, size: DpSize) {
-    Column(modifier = GlanceModifier.fillMaxSize().padding(horizontal = PADDING, vertical = verticalPadding(size))) {
-        Summary(savings, status, size.width - PADDING * 2, size.height)
+private fun SmallContent(savings: Savings, status: SavingsStatus, size: DpSize, fontScale: Float) {
+    Column(
+        modifier = GlanceModifier.fillMaxSize()
+            .padding(horizontal = WIDGET_PADDING, vertical = widgetVerticalPadding(size)),
+    ) {
+        Summary(savings, status, size.width - WIDGET_PADDING * 2, size.height, fontScale)
     }
 }
 
-private fun verticalPadding(size: DpSize) = if (size.height < 136.dp) 4.dp else PADDING
+internal fun widgetVerticalPadding(size: DpSize): Dp = if (size.height < 136.dp) 4.dp else WIDGET_PADDING
 
 @Composable
-private fun ColumnScope.Summary(savings: Savings, status: SavingsStatus, width: Dp, height: Dp) {
+private fun ColumnScope.Summary(
+    savings: Savings,
+    status: SavingsStatus,
+    width: Dp,
+    height: Dp,
+    fontScale: Float,
+) {
     val amount = Format.won(status.displayAmount)
-    Header(savings.name, status)
+    Header(savings.name.ifEmpty { "내 적금" }, status, fontScale)
     Spacer(GlanceModifier.defaultWeight())
-    AmountLabel(status)
+    AmountLabel(status, fontScale)
     Text(
         text = amount,
-        style = textStyle(fittedFontSize(amount, width, max = if (height < 136.dp) 18f else 26f), bold = true),
+        style = widgetTextStyle(
+            fittedFontSize(amount, width, max = if (height < 136.dp) 18f else 26f, fontScale = fontScale),
+            bold = true,
+        ),
         maxLines = 1,
     )
     Spacer(GlanceModifier.height(if (height < 136.dp) 2.dp else 8.dp))
-    Progress(status.progress, width)
+    WidgetProgressBar(status.progress, width)
     Spacer(GlanceModifier.height(if (height < 136.dp) 2.dp else 6.dp))
-    ProgressFooter(status)
+    ProgressFooter(status, fontScale)
 }
 
 @Composable
-private fun WideContent(savings: Savings, status: SavingsStatus, size: DpSize) {
-    val leftWidth = size.width - PADDING * 2 - INFO_COLUMN_WIDTH - 10.dp
-    Row(modifier = GlanceModifier.fillMaxSize().padding(horizontal = PADDING, vertical = verticalPadding(size))) {
+private fun WideContent(savings: Savings, status: SavingsStatus, size: DpSize, fontScale: Float) {
+    val leftWidth = (size.width - WIDGET_PADDING * 2 - INFO_COLUMN_WIDTH - 10.dp).coerceAtLeast(60.dp)
+    Row(
+        modifier = GlanceModifier.fillMaxSize()
+            .padding(horizontal = WIDGET_PADDING, vertical = widgetVerticalPadding(size)),
+    ) {
         Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight()) {
-            Summary(savings, status, leftWidth, size.height)
+            Summary(savings, status, leftWidth, size.height, fontScale)
         }
         Spacer(GlanceModifier.width(10.dp))
         Column(
             modifier = GlanceModifier.width(INFO_COLUMN_WIDTH).fillMaxHeight()
-                .roundedBackground(GlanceTheme.colors.background, 12.dp).padding(horizontal = 7.dp),
+                .roundedBackground(GlanceTheme.colors.background, WidgetCornerStyle.Panel)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            InfoRow("만기 금액", Format.won(savings.finalAmount))
-            InfoRow("월 납입", Format.compactWon(savings.monthlyAmount))
-            InfoRow("연 이율", Format.rate(savings.interestRate))
+            InfoRow("만기 금액", Format.won(savings.finalAmount), fontScale)
+            InfoRow("월 납입", Format.compactWon(savings.monthlyAmount), fontScale)
+            InfoRow("연 이율", Format.rate(savings.interestRate), fontScale)
             val next = status.nextDepositDate
             when {
-                status.isMatured -> InfoRow("만기일", Format.fullDate(savings.maturityDate))
-                next != null -> InfoRow("다음 납입", Format.shortDate(next))
-                else -> InfoRow("만기일", Format.shortDate(savings.maturityDate))
+                status.isMatured -> InfoRow("만기일", Format.fullDate(savings.maturityDate), fontScale)
+                next != null -> InfoRow("다음 납입", Format.shortDate(next), fontScale)
+                else -> InfoRow("만기일", Format.shortDate(savings.maturityDate), fontScale)
             }
             if (size.height >= 156.dp) {
-                InfoRow("예상 이자", Format.won(status.expectedInterest))
+                InfoRow("예상 이자", Format.won(status.expectedInterest), fontScale)
             }
         }
     }
 }
 
 @Composable
-private fun RowContent(savings: Savings, status: SavingsStatus, size: DpSize) {
+private fun RowContent(savings: Savings, status: SavingsStatus, size: DpSize, fontScale: Float) {
     val amount = Format.won(status.displayAmount)
     val showSide = size.width >= ROW_SIDE_MIN_WIDTH
     val compact = size.height < 50.dp
-    val amountWidth = size.width - PADDING * 2 - if (showSide) ROW_SIDE_WIDTH else 0.dp
+    val amountWidth = (size.width - WIDGET_PADDING * 2 - if (showSide) ROW_SIDE_WIDTH else 0.dp).coerceAtLeast(48.dp)
     Row(
-        modifier = GlanceModifier.fillMaxSize().padding(horizontal = PADDING, vertical = if (compact) 0.dp else 4.dp),
+        modifier = GlanceModifier.fillMaxSize()
+            .padding(horizontal = WIDGET_PADDING, vertical = if (compact) 0.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = GlanceModifier.defaultWeight()) {
             Text(
-                text = savings.name,
-                style = textStyle(11.sp, GlanceTheme.colors.onSurfaceVariant, bold = true),
+                text = savings.name.ifEmpty { "내 적금" },
+                style = widgetTextStyle(widgetSp(11f, fontScale), GlanceTheme.colors.onSurfaceVariant, bold = true),
                 maxLines = 1,
             )
             Text(
                 text = amount,
-                style = textStyle(fittedFontSize(amount, amountWidth, max = if (compact) 15f else 18f), bold = true),
+                style = widgetTextStyle(
+                    fittedFontSize(amount, amountWidth, max = if (compact) 15f else 18f, fontScale = fontScale),
+                    bold = true,
+                ),
                 maxLines = 1,
             )
         }
@@ -214,12 +309,21 @@ private fun RowContent(savings: Savings, status: SavingsStatus, size: DpSize) {
             ) {
                 Text(
                     text = Format.percent(status.progress),
-                    style = textStyle(15.sp, GlanceTheme.colors.primary, bold = true, align = TextAlign.End),
+                    style = widgetTextStyle(
+                        widgetSp(15f, fontScale),
+                        GlanceTheme.colors.primary,
+                        bold = true,
+                        align = TextAlign.End,
+                    ),
                     maxLines = 1,
                 )
                 Text(
                     text = Format.dDay(status.daysToMaturity),
-                    style = textStyle(11.sp, GlanceTheme.colors.onSurfaceVariant, align = TextAlign.End),
+                    style = widgetTextStyle(
+                        widgetSp(11f, fontScale),
+                        GlanceTheme.colors.onSurfaceVariant,
+                        align = TextAlign.End,
+                    ),
                     maxLines = 1,
                 )
             }
@@ -228,108 +332,134 @@ private fun RowContent(savings: Savings, status: SavingsStatus, size: DpSize) {
 }
 
 @Composable
-private fun EmptyContent() {
+internal fun WidgetEmptyContent(fontScale: Float = 1f) {
     Column(
-        modifier = GlanceModifier.fillMaxSize().padding(horizontal = PADDING, vertical = verticalPadding(LocalSize.current)),
+        modifier = GlanceModifier.fillMaxSize()
+            .padding(horizontal = WIDGET_PADDING, vertical = widgetVerticalPadding(LocalSize.current)),
         verticalAlignment = Alignment.CenterVertically,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
             text = "등록된 적금이 없어요",
-            style = textStyle(13.sp, bold = true, align = TextAlign.Center),
+            style = widgetTextStyle(widgetSp(13f, fontScale, maxEffectiveScale = 1f), bold = true, align = TextAlign.Center),
             maxLines = 2,
         )
         Spacer(GlanceModifier.height(4.dp))
         Text(
             text = "탭해서 적금을 추가하세요",
-            style = textStyle(11.sp, GlanceTheme.colors.onSurfaceVariant, align = TextAlign.Center),
+            style = widgetTextStyle(
+                widgetSp(11f, fontScale, maxEffectiveScale = 1f),
+                GlanceTheme.colors.onSurfaceVariant,
+                align = TextAlign.Center,
+            ),
             maxLines = 2,
         )
     }
 }
 
 @Composable
-private fun Header(name: String, status: SavingsStatus) {
-    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+internal fun WidgetBadgePill(text: String, fontScale: Float = 1f) {
+    Box(
+        modifier = GlanceModifier
+            .roundedBackground(GlanceTheme.colors.primaryContainer, WidgetCornerStyle.Pill)
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+        contentAlignment = Alignment.Center,
+    ) {
         Text(
-            text = name,
-            style = textStyle(12.sp, bold = true),
-            maxLines = 1,
-            modifier = GlanceModifier.defaultWeight(),
-        )
-        Spacer(GlanceModifier.width(6.dp))
-        Text(
-            text = Format.dDay(status.daysToMaturity),
-            style = textStyle(11.sp, GlanceTheme.colors.onPrimaryContainer, bold = true),
-            modifier = GlanceModifier.roundedBackground(GlanceTheme.colors.primaryContainer, 20.dp)
-                .padding(horizontal = 6.dp, vertical = 2.dp),
+            text = text,
+            style = widgetTextStyle(widgetSp(10.5f, fontScale, maxEffectiveScale = 1f), GlanceTheme.colors.onPrimaryContainer, bold = true),
             maxLines = 1,
         )
     }
 }
 
 @Composable
-private fun AmountLabel(status: SavingsStatus) {
+private fun Header(name: String, status: SavingsStatus, fontScale: Float) {
+    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = name,
+            style = widgetTextStyle(widgetSp(12f, fontScale), bold = true),
+            maxLines = 1,
+            modifier = GlanceModifier.defaultWeight(),
+        )
+        Spacer(GlanceModifier.width(6.dp))
+        WidgetBadgePill(Format.dDay(status.daysToMaturity), fontScale)
+    }
+}
+
+@Composable
+private fun AmountLabel(status: SavingsStatus, fontScale: Float) {
     Text(
         text = if (status.isMatured) "만기 금액" else "현재 금액",
-        style = textStyle(11.sp, GlanceTheme.colors.onSurfaceVariant),
+        style = widgetTextStyle(widgetSp(11f, fontScale), GlanceTheme.colors.onSurfaceVariant),
         maxLines = 1,
     )
 }
 
 @Composable
-private fun Progress(progress: Double, width: Dp) {
+internal fun WidgetProgressBar(progress: Double, width: Dp, height: Dp = 6.dp) {
+    val clamped = if (progress.isFinite()) progress.coerceIn(0.0, 1.0) else 0.0
+    val safeWidth = if (width.value.isFinite()) width.coerceAtLeast(0.dp) else 0.dp
+    val safeHeight = if (height.value.isFinite()) height.coerceAtLeast(0.dp) else 0.dp
     Box(
-        GlanceModifier.fillMaxWidth().height(6.dp)
-            .roundedBackground(GlanceTheme.colors.surfaceVariant, 3.dp)
-            .semantics { contentDescription = "진행률 ${Format.percent(progress)}" },
+        GlanceModifier.fillMaxWidth().height(safeHeight)
+            .roundedBackground(GlanceTheme.colors.surfaceVariant, WidgetCornerStyle.Bar)
+            .semantics { contentDescription = "진행률 ${Format.percent(clamped)}" },
     ) {
-        if (progress > 0) {
-            Box(GlanceModifier.width(width * progress.toFloat()).height(6.dp)
-                .roundedBackground(GlanceTheme.colors.primary, 3.dp)) {}
+        if (clamped > 0.0 && safeWidth > 0.dp) {
+            Box(
+                GlanceModifier
+                    .width(safeWidth * clamped.toFloat())
+                    .height(safeHeight)
+                    .roundedBackground(GlanceTheme.colors.primary, WidgetCornerStyle.Bar),
+            ) {}
         }
     }
 }
 
 @Composable
-private fun ProgressFooter(status: SavingsStatus) {
+private fun ProgressFooter(status: SavingsStatus, fontScale: Float) {
     Row(modifier = GlanceModifier.fillMaxWidth()) {
         Text(
             text = Format.percent(status.progress),
-            style = textStyle(11.sp, GlanceTheme.colors.primary, bold = true),
+            style = widgetTextStyle(widgetSp(11f, fontScale), GlanceTheme.colors.primary, bold = true),
             maxLines = 1,
         )
-        Text(" · ", style = textStyle(11.sp, GlanceTheme.colors.onSurfaceVariant), maxLines = 1)
+        Text(" · ", style = widgetTextStyle(widgetSp(11f, fontScale), GlanceTheme.colors.onSurfaceVariant), maxLines = 1)
         Text(
             text = "${status.paidCount}/${status.totalCount}회",
-            style = textStyle(11.sp, GlanceTheme.colors.onSurfaceVariant),
+            style = widgetTextStyle(widgetSp(11f, fontScale), GlanceTheme.colors.onSurfaceVariant),
             maxLines = 1,
         )
     }
 }
 
 @Composable
-private fun InfoRow(label: String, value: String) {
+private fun InfoRow(label: String, value: String, fontScale: Float) {
     Row(
         modifier = GlanceModifier.fillMaxWidth().padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = label,
-            style = textStyle(11.sp, GlanceTheme.colors.onSurfaceVariant),
+            style = widgetTextStyle(widgetSp(10.5f, fontScale, maxEffectiveScale = 1f), GlanceTheme.colors.onSurfaceVariant),
             maxLines = 1,
             modifier = GlanceModifier.defaultWeight(),
         )
+        Spacer(GlanceModifier.width(4.dp))
         Text(
             text = value,
-            style = textStyle(fittedFontSize(value, INFO_COLUMN_WIDTH - 58.dp, max = 12f), bold = true),
+            style = widgetTextStyle(
+                fittedFontSize(value, INFO_COLUMN_WIDTH - 64.dp, max = 11.5f, fontScale = fontScale),
+                bold = true,
+            ),
             maxLines = 1,
         )
     }
 }
 
 @Composable
-private fun textStyle(
+internal fun widgetTextStyle(
     size: TextUnit,
     color: ColorProvider = GlanceTheme.colors.onSurface,
     bold: Boolean = false,
@@ -341,8 +471,17 @@ private fun textStyle(
     textAlign = align,
 )
 
-/** Glance에는 글자 자동 축소가 없어서, 글자 폭을 대략 추정해 한 줄에 들어가는 크기를 고른다. */
-internal fun fittedFontSize(text: String, availableWidth: Dp, max: Float): TextUnit {
+/** Glance에는 글자 자동 축소가 없어서, 글자 폭과 시스템 fontScale을 반영해 한 줄에 들어가는 크기를 고른다. */
+internal fun fittedFontSize(
+    text: String,
+    availableWidth: Dp,
+    max: Float,
+    fontScale: Float = 1f,
+): TextUnit {
+    val scale = if (fontScale.isFinite()) fontScale.coerceAtLeast(1f) else 1f
+    val safeMax = if (max.isFinite()) max.coerceAtLeast(1f) else 1f
+    val upper = (safeMax / scale).coerceAtLeast(1f)
+    if (!availableWidth.value.isFinite() || availableWidth.value <= 0f) return 1f.sp
     val em = text.sumOf { c ->
         when {
             c.isDigit() -> 0.6
@@ -351,6 +490,7 @@ internal fun fittedFontSize(text: String, availableWidth: Dp, max: Float): TextU
             else -> 1.0
         }
     }
-    if (em <= 0.0) return max.sp
-    return (availableWidth.value * 0.92f / em.toFloat()).coerceIn(1f, max).sp
+    if (em <= 0.0) return upper.coerceIn(1f, upper).sp
+    val raw = availableWidth.value * 0.92f / (em.toFloat() * scale)
+    return (if (raw.isFinite()) raw.coerceIn(1f, upper) else upper).sp
 }

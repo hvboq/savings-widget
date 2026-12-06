@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="widget_preview_background">#1C1C1E</color>
+    <color name="widget_preview_panel">#000000</color>
     <color name="widget_preview_primary">#30D158</color>
     <color name="widget_preview_text">#FFFFFF</color>
     <color name="widget_preview_secondary">#98989F</color>
