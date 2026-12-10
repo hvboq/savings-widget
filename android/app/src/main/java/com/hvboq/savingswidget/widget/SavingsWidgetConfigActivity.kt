@@ -100,7 +100,9 @@ class SavingsWidgetConfigActivity : ComponentActivity() {
         // 사용자가 그냥 나가면 위젯이 추가되지 않도록 기본값은 취소
         setResult(RESULT_CANCELED, resultIntent)
 
-        val glanceId = if (appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+        val glanceId = if (intent?.action == AppWidgetManager.ACTION_APPWIDGET_CONFIGURE &&
+            appWidgetId > AppWidgetManager.INVALID_APPWIDGET_ID
+        ) {
             runCatching { GlanceAppWidgetManager(this).getGlanceIdBy(intent) }.getOrNull()
         } else {
             null

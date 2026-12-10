@@ -60,8 +60,8 @@ mkdir -p "$OUT"
 rm -f "$OUT"/*.png
 while IFS= read -r f; do
   [[ -n "$f" ]] || continue
-  if [[ "$f" == */* || "$f" == .* || "$f" != *.png ]]; then
-    echo "건너뛴 비정상 스냅샷 파일명: $f" >&2
+  if [[ ! "$f" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.png$ ]]; then
+    echo "예상 형식과 다른 스냅샷 파일명을 건너뜁니다." >&2
     continue
   fi
   "$ADB" "${ADB_ARGS[@]}" exec-out run-as "$PKG" cat "files/snapshots/$f" > "$OUT/$f"

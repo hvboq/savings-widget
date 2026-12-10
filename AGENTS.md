@@ -64,7 +64,7 @@ xcodebuild build -project SavingsWidget.xcodeproj -scheme SavingsWidget -destina
 xcodebuild test -project SavingsWidget.xcodeproj -scheme SavingsWidget -destination "$destination" CODE_SIGNING_ALLOWED=NO
 ```
 
-위 목적지는 로컬 예시입니다. 로컬 검증에 사용한 XcodeGen은 2.49.0입니다. iOS CI는 버전을 고정하지 않고 Homebrew XcodeGen을 사용하며 설치된 iPhone 시뮬레이터의 UDID를 골라 같은 스킴을 테스트합니다.
+위 목적지는 로컬 예시입니다. 로컬 검증과 iOS CI는 XcodeGen 2.49.0을 사용합니다. CI는 배포 파일의 SHA-256을 검증하고 설치된 iPhone 시뮬레이터의 UDID를 골라 같은 스킴을 테스트합니다.
 
 | 테스트 묶음 | 클래스별 테스트 수 | 합계 |
 | --- | --- | --- |
