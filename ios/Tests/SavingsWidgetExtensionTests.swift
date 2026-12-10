@@ -214,6 +214,20 @@ final class SavingsWidgetExtensionTests: XCTestCase {
         }
     }
 
+    func testMidnightRefreshAndDeepLinkGuardsHandleEdgeCases() throws {
+        XCTAssertTrue(SavingsWidgetSupport.nextMidnightRefreshDate(after: Date(timeIntervalSince1970: .nan)).timeIntervalSinceReferenceDate.isFinite)
+        XCTAssertTrue(SavingsWidgetSupport.nextMidnightRefreshDate(after: Date(timeIntervalSince1970: .infinity)).timeIntervalSinceReferenceDate.isFinite)
+        XCTAssertEqual(SavingsWidgetSupport.widgetURL(for: "").absoluteString, "savingswidget://add")
+
+        let maxID = String(repeating: "a", count: SavingsDeepLink.maxSavingsIDLength)
+        XCTAssertEqual(SavingsDeepLink(url: try XCTUnwrap(URL(string: "savingswidget://savings/" + maxID))), .savings(id: maxID))
+        XCTAssertNil(SavingsDeepLink(url: try XCTUnwrap(URL(string: "savingswidget://savings/" + maxID + "a"))))
+        XCTAssertNil(SavingsDeepLink(url: try XCTUnwrap(URL(string: "savingswidget://savings/" + String(repeating: "a", count: SavingsDeepLink.maxURILength)))))
+        for raw in ["savingswidget://savings/a%0Ab", "savingswidget://savings/a%00b", "savingswidget://savings/a%7Fb"] {
+            XCTAssertNil(SavingsDeepLink(url: try XCTUnwrap(URL(string: raw))), raw)
+        }
+    }
+
     func testClampedProgressHandlesBoundsAndNonFiniteValues() {
         XCTAssertEqual(SavingsWidgetSupport.clampedProgress(0), 0)
         XCTAssertEqual(SavingsWidgetSupport.clampedProgress(-0.0), 0)
@@ -226,5 +240,76 @@ final class SavingsWidgetExtensionTests: XCTestCase {
         XCTAssertEqual(SavingsWidgetSupport.clampedProgress(.nan), 0)
         XCTAssertEqual(SavingsWidgetSupport.clampedProgress(.infinity), 0)
         XCTAssertEqual(SavingsWidgetSupport.clampedProgress(-.infinity), 0)
+    }
+
+    func testBlankNamesFallBackToDefaultWidgetTitle() {
+        for blank in ["", "   ", "\n\t "] {
+            var item = first
+            item.name = blank
+            XCTAssertEqual(WidgetSavingsRecord(item, today: today).name, "내 적금")
+        }
+        var padded = first
+        padded.name = "  청년 적금\n "
+        XCTAssertEqual(WidgetSavingsRecord(padded, today: today).name, "청년 적금")
+    }
+
+    func testFixedDepositInlineSummaryAndProgressFooter() {
+        let deposit = Savings(
+            id: "dep-1", name: "정기예금 1년",
+            startDate: CalendarDate(2026, 1, 10), maturityDate: CalendarDate(2027, 1, 10),
+            currentAmount: 10_000_000, currentAmountDate: CalendarDate(2026, 1, 10),
+            monthlyAmount: 0, finalAmount: 10_296_100, interestRate: 3.5,
+            type: .deposit
+        )
+        let activeRecord = WidgetSavingsRecord(deposit, today: today)
+        XCTAssertEqual(activeRecord.widgetAmountLabel, "예치 원금")
+        XCTAssertEqual(activeRecord.badgeText, "D-37")
+        XCTAssertEqual(activeRecord.progressFooterDetail, "1개월 6일 남음")
+        XCTAssertEqual(SavingsWidgetSupport.inlineSummary(for: activeRecord), "정기예금 1년 · 1,000만원 · 1개월 6일 남음")
+        XCTAssertTrue(activeRecord.upcomingDeposits.isEmpty)
+
+        let maturedRecord = WidgetSavingsRecord(deposit, today: deposit.maturityDate)
+        XCTAssertEqual(maturedRecord.widgetAmountLabel, "만기 금액")
+        XCTAssertEqual(maturedRecord.progressFooterDetail, "만기 완료")
+        XCTAssertEqual(SavingsWidgetSupport.inlineSummary(for: maturedRecord), "정기예금 1년 · 10,296,100원 · 만기")
+    }
+
+    func testOpenEndedHousingInlineSummaryBadgeAndUpcomingDeposits() {
+        let housing = Savings(
+            id: "house-1", name: "주택청약종합저축",
+            startDate: CalendarDate(2026, 1, 10), maturityDate: CalendarDate(2027, 1, 10),
+            currentAmount: 100_000, currentAmountDate: CalendarDate(2026, 1, 10),
+            monthlyAmount: 100_000, finalAmount: 0, interestRate: 2.8,
+            type: .housing, taxType: .skipped, hasMaturity: false
+        )
+        let record = WidgetSavingsRecord(housing, today: CalendarDate(2026, 4, 10))
+        XCTAssertEqual(record.badgeText, "4회차")
+        XCTAssertEqual(record.progressFooterDetail, "4회 납입")
+        XCTAssertEqual(SavingsWidgetSupport.inlineSummary(for: record), "주택청약종합저축 · 40만원 · 4회차")
+        XCTAssertEqual(
+            Array(record.upcomingDeposits),
+            [CalendarDate(2026, 5, 10), CalendarDate(2026, 6, 10), CalendarDate(2026, 7, 10)]
+        )
+
+        let beforeStart = WidgetSavingsRecord(housing, today: CalendarDate(2026, 1, 1))
+        XCTAssertEqual(beforeStart.badgeText, "청약")
+        XCTAssertEqual(SavingsWidgetSupport.inlineSummary(for: beforeStart), "주택청약종합저축 · 10만원 · 청약")
+    }
+
+    func testPortfolioExcludesOpenEndedHousingFromNextMaturity() {
+        let openHousing = Savings(
+            id: "open-h", name: "청약",
+            startDate: CalendarDate(2026, 1, 10), maturityDate: CalendarDate(2026, 12, 10),
+            currentAmount: 1_200_000, currentAmountDate: today,
+            monthlyAmount: 100_000, finalAmount: 6_000_000, interestRate: 2.8,
+            type: .housing, hasMaturity: false
+        )
+        let onlyOpen = WidgetPortfolioSnapshot(items: [openHousing], today: today)
+        XCTAssertEqual(onlyOpen.activeCount, 1)
+        XCTAssertEqual(onlyOpen.maturedCount, 0)
+        XCTAssertNil(onlyOpen.nextMaturity)
+
+        let mixed = WidgetPortfolioSnapshot(items: [openHousing, first], today: today)
+        XCTAssertEqual(mixed.nextMaturity, first.maturityDate)
     }
 }

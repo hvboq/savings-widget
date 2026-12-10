@@ -22,6 +22,21 @@ import XCTest
         XCTAssertEqual(field.selectedTextRange.map { field.offset(from: field.beginningOfDocument, to: $0.start) }, 2)
     }
 
+    func testNonAsciiDigitsAreRejectedWithoutBreakingLimit() {
+        var amount: Int64 = 0
+        let coordinator = GroupedAmountField.Coordinator(value: Binding(get: { amount }, set: { amount = $0 }))
+        let field = UITextField()
+        XCTAssertFalse(coordinator.textField(field, shouldChangeCharactersIn: NSRange(location: 0, length: 0), replacementString: "١٢٣"))
+        XCTAssertEqual(amount, 0)
+        XCTAssertEqual(field.text ?? "", "")
+        XCTAssertFalse(coordinator.textField(field, shouldChangeCharactersIn: NSRange(location: 0, length: 0), replacementString: "9"))
+        XCTAssertEqual(amount, 9)
+        XCTAssertEqual(field.text, "9")
+        XCTAssertFalse(coordinator.textField(field, shouldChangeCharactersIn: NSRange(location: 1, length: 0), replacementString: "٤"))
+        XCTAssertEqual(amount, 9)
+        XCTAssertEqual(field.text, "9")
+    }
+
     func testPasteLimitAndClear() {
         var amount: Int64 = 0
         let coordinator = GroupedAmountField.Coordinator(value: Binding(get: { amount }, set: { amount = $0 }))

@@ -2,7 +2,6 @@ package com.hvboq.savingswidget.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,19 +12,22 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -34,7 +36,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,6 +48,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -55,14 +58,20 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hvboq.savingswidget.R
 import com.hvboq.savingswidget.model.Format
+import com.hvboq.savingswidget.model.FreeDepositMode
 import com.hvboq.savingswidget.model.Savings
+import com.hvboq.savingswidget.model.SavingsType
+import com.hvboq.savingswidget.widget.progressFooterDetail
+import com.hvboq.savingswidget.widget.widgetBadgeText
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -77,23 +86,38 @@ fun SavingsListScreen(
     onEdit: (Savings) -> Unit,
     onDelete: (Savings) -> Unit = {},
     onPinWidget: () -> Unit,
+    onPinPortfolioWidget: (() -> Unit)? = null,
 ) {
     val state = rememberLazyListState()
     val compact by remember { derivedStateOf { state.firstVisibleItemIndex > 0 } }
     val scrolled by remember { derivedStateOf { state.canScrollBackward } }
     var filter by rememberSaveable { mutableStateOf(SavingsFilter.All) }
     var sort by rememberSaveable { mutableStateOf(SavingsSort.Default) }
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+    var pinMenuExpanded by remember { mutableStateOf(false) }
     var pendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
     var deletingIds by remember { mutableStateOf(emptySet<String>()) }
     val portfolio = remember(items, today) { items?.let { SavingsPortfolio(it, today) } }
     val visible = remember(portfolio, filter, sort) {
         portfolio?.visibleEntries(filter, sort).orEmpty()
     }
+    val visibleWithKeys = remember(visible) {
+        val counts = HashMap<String, Int>(visible.size)
+        visible.map { entry ->
+            val id = entry.savings.id
+            val seen = counts[id] ?: 0
+            counts[id] = seen + 1
+            val itemKey = if (seen == 0) "account-$id" else "account-$id#$seen"
+            entry to itemKey
+        }
+    }
     val pendingDelete = pendingDeleteId?.let { id -> items?.firstOrNull { it.id == id } }
     val colors = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
 
     LaunchedEffect(items) {
-        val currentIds = items?.mapTo(mutableSetOf()) { it.id }.orEmpty()
+        val loaded = items ?: return@LaunchedEffect
+        val currentIds = loaded.mapTo(mutableSetOf()) { it.id }
         val remaining = deletingIds.intersect(currentIds)
         if (remaining.size != deletingIds.size) {
             deletingIds = remaining
@@ -113,11 +137,105 @@ fun SavingsListScreen(
         topBar = {
             CupertinoBar("내 적금", showTitle = compact, showDivider = scrolled) {
                 if (canPinWidget && !items.isNullOrEmpty()) {
-                    TextButton(onClick = onPinWidget) { Text("위젯 추가", color = colors.secondary) }
+                    if (onPinPortfolioWidget == null) {
+                        CupertinoNavTextButton("위젯 추가", onClick = onPinWidget)
+                    } else {
+                        Box {
+                            CupertinoNavTextButton("위젯 추가", onClick = { pinMenuExpanded = true })
+                            DropdownMenu(
+                                expanded = pinMenuExpanded,
+                                onDismissRequest = { pinMenuExpanded = false },
+                                shape = CupertinoTheme.groupShape,
+                                containerColor = colors.surface,
+                                shadowElevation = 8.dp,
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("단일 적금 위젯", style = MaterialTheme.typography.bodyMedium) },
+                                    onClick = {
+                                        pinMenuExpanded = false
+                                        onPinWidget()
+                                    },
+                                )
+                                Hairline(inset = 12.dp)
+                                DropdownMenuItem(
+                                    text = { Text("적금 모아보기 위젯", style = MaterialTheme.typography.bodyMedium) },
+                                    onClick = {
+                                        pinMenuExpanded = false
+                                        onPinPortfolioWidget()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                if (!items.isNullOrEmpty()) {
+                    Box {
+                        val sortActive = sort != SavingsSort.Default
+                        IconButton(onClick = { sortMenuExpanded = true }) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .background(if (sortActive) colors.primaryContainer else Color.Transparent, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painterResource(R.drawable.ic_sort_circle),
+                                    contentDescription = "적금 정렬 (${sort.label})",
+                                    modifier = Modifier.size(22.dp),
+                                    tint = colors.primary,
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = sortMenuExpanded,
+                            onDismissRequest = { sortMenuExpanded = false },
+                            shape = CupertinoTheme.groupShape,
+                            containerColor = colors.surface,
+                            shadowElevation = 8.dp,
+                        ) {
+                            SavingsSort.entries.forEachIndexed { index, option ->
+                                val selected = option == sort
+                                DropdownMenuItem(
+                                    modifier = Modifier.semantics { this.selected = selected },
+                                    text = {
+                                        Text(
+                                            text = option.label,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                            ),
+                                            color = if (selected) colors.primary else colors.onSurface,
+                                        )
+                                    },
+                                    trailingIcon = if (selected) {
+                                        {
+                                            Icon(
+                                                painterResource(R.drawable.ic_check),
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                                tint = colors.primary,
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    onClick = {
+                                        if (sort != option) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                            sort = option
+                                        }
+                                        sortMenuExpanded = false
+                                    },
+                                )
+                                if (index < SavingsSort.entries.lastIndex) {
+                                    Hairline()
+                                }
+                            }
+                        }
+                    }
                 }
                 IconButton(onClick = onAdd) {
-                    Box(Modifier.size(30.dp).background(colors.primary, CircleShape), contentAlignment = Alignment.Center) {
-                        Icon(painterResource(R.drawable.ic_add), "적금 추가", Modifier.size(22.dp), tint = colors.onPrimary)
+                    Box(Modifier.size(28.dp).background(colors.primary, CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(painterResource(R.drawable.ic_add), "적금 추가", Modifier.size(20.dp), tint = colors.onPrimary)
                     }
                 }
             }
@@ -140,35 +258,66 @@ fun SavingsListScreen(
                 when {
                     portfolio == null -> item {
                         Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
+                            CircularProgressIndicator(color = colors.primary)
                         }
                     }
                     portfolio.entries.isEmpty() -> item { EmptyState(onAdd) }
                     else -> {
                         item(key = "portfolio") { PortfolioCard(portfolio, today) }
                         item(key = "filter") {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Spacer(Modifier.height(2.dp))
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    SectionTitle("적금 목록")
+                                    Text(
+                                        "적금 목록",
+                                        modifier = Modifier.semantics { heading() },
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
                                     Text(
                                         "${visible.size}건",
-                                        Modifier.padding(end = 4.dp),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = colors.onSurfaceVariant,
                                     )
                                 }
                                 SegmentedControl(SavingsFilter.entries, filter, { it.label }, { filter = it })
-                                SortPillRow(selected = sort, onSelect = { sort = it })
+                                if (sort != SavingsSort.Default) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            "${sort.label}으로 정렬됨",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.onSurfaceVariant,
+                                        )
+                                        Text(
+                                            "기본순",
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable(role = Role.Button) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                                    sort = SavingsSort.Default
+                                                }
+                                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = colors.primary,
+                                        )
+                                    }
+                                }
                             }
                         }
                         if (visible.isEmpty()) {
                             item {
-                                GroupCard {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = CupertinoTheme.cardShape,
+                                    color = colors.surface,
+                                ) {
                                     Text(
                                         if (filter == SavingsFilter.Matured) "만기된 적금이 없어요" else "진행 중인 적금이 없어요",
                                         Modifier.fillMaxWidth().padding(28.dp),
@@ -179,9 +328,10 @@ fun SavingsListScreen(
                                 }
                             }
                         }
-                        items(visible, key = { "account-${it.savings.id}" }) { entry ->
+                        items(visibleWithKeys, key = { (_, itemKey) -> itemKey }) { (entry, _) ->
                             SwipeableSavingsCard(
                                 entry = entry,
+                                today = today,
                                 isPendingDelete = pendingDeleteId == entry.savings.id,
                                 isDeleting = entry.savings.id in deletingIds,
                                 onEdit = { onEdit(entry.savings) },
@@ -221,135 +371,123 @@ fun SavingsListScreen(
 }
 
 @Composable
-private fun SortPillRow(selected: SavingsSort, onSelect: (SavingsSort) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val haptics = LocalHapticFeedback.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        SavingsSort.entries.forEach { option ->
-            val isSelected = option == selected
-            Surface(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .selectable(
-                        selected = isSelected,
-                        role = Role.Tab,
-                        onClick = {
-                            if (!isSelected) {
-                                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                                onSelect(option)
-                            }
-                        },
-                    )
-                    .heightIn(min = 36.dp),
-                shape = CircleShape,
-                color = if (isSelected) colors.primaryContainer else colors.surface,
-                contentColor = if (isSelected) colors.onPrimaryContainer else colors.onSurfaceVariant,
-            ) {
-                Box(
-                    Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(option.label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun PortfolioCard(portfolio: SavingsPortfolio, today: LocalDate) {
     val colors = MaterialTheme.colorScheme
-    GroupCard {
-        Column(Modifier.fillMaxWidth().background(colors.primaryContainer).padding(20.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(painterResource(R.drawable.ic_savings_book), null, Modifier.size(22.dp), tint = colors.onPrimaryContainer)
-                Text("포트폴리오", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = colors.onPrimaryContainer)
-                Text("${Format.shortDate(today)} 기준", style = MaterialTheme.typography.labelMedium, color = colors.onPrimaryContainer)
-            }
-            Spacer(Modifier.height(20.dp))
-            Text("총 현재 예상 금액", style = MaterialTheme.typography.bodySmall, color = colors.onPrimaryContainer)
-            Text(
-                Format.won(portfolio.displayTotal),
-                Modifier.fillMaxWidth(),
-                style = MaterialTheme.typography.headlineLarge,
-                color = colors.onPrimaryContainer,
-                autoSize = TextAutoSize.StepBased(minFontSize = 16.sp, maxFontSize = 34.sp),
-                maxLines = 1,
+    val statusBadgeText = when {
+        portfolio.activeCount > 0 && portfolio.maturedCount > 0 ->
+            "진행 ${portfolio.activeCount} · 만기 ${portfolio.maturedCount}"
+        portfolio.maturedCount > 0 -> "만기 ${portfolio.maturedCount}개"
+        else -> "총 ${portfolio.entries.size}개"
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = CupertinoTheme.cardShape,
+        color = colors.primaryContainer,
+    ) {
+        Box(Modifier.fillMaxWidth()) {
+            CoinLinesWatermark(
+                color = colors.primary.copy(alpha = 0.22f),
+                modifier = Modifier.matchParentSize(),
             )
-            if (portfolio.displayTotal != portfolio.principal) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "납입 원금 ${Format.won(portfolio.principal)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onPrimaryContainer.copy(alpha = 0.82f),
-                )
-            }
-        }
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "전체 진행률",
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                )
-                Text(Format.percent(portfolio.progress), style = MaterialTheme.typography.labelLarge, color = colors.primary)
-            }
-            ProgressTrack(portfolio.progress)
-        }
-        Hairline()
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("만기 목표액", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                Text(
-                    Format.won(portfolio.target),
-                    Modifier.fillMaxWidth(),
-                    style = MaterialTheme.typography.labelLarge,
-                    autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 15.sp),
-                    maxLines = 1,
-                )
-            }
-            Column(Modifier.weight(1f)) {
-                Text("예상 세후 이자", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                Text(
-                    Format.won(portfolio.interest),
-                    Modifier.fillMaxWidth(),
-                    style = MaterialTheme.typography.labelLarge,
-                    autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 15.sp),
-                    maxLines = 1,
-                )
-            }
-        }
-        val event = when {
-            portfolio.nextDeposit != null -> "다음 납입  ${Format.fullDate(portfolio.nextDeposit)}"
-            portfolio.nearestMaturity != null -> "가까운 만기  ${Format.dDay(portfolio.nearestMaturity)}"
-            else -> "모두 만기"
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Surface(shape = CircleShape, color = colors.primaryContainer, contentColor = colors.onPrimaryContainer) {
-                Text(event, Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall)
-            }
-            if (portfolio.maturedCount > 0 && portfolio.activeCount > 0) {
-                Surface(shape = CircleShape, color = colors.surfaceVariant, contentColor = colors.onSurfaceVariant) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(painterResource(R.drawable.ic_savings_book), null, Modifier.size(20.dp), tint = colors.onPrimaryContainer)
+                    Text("총 현재 예상 금액", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = colors.onPrimaryContainer)
+                    Surface(
+                        shape = CircleShape,
+                        color = colors.onPrimaryContainer.copy(alpha = 0.1f),
+                        contentColor = colors.onPrimaryContainer,
+                    ) {
+                        Text(
+                            statusBadgeText,
+                            Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        "진행 ${portfolio.activeCount} · 만기 ${portfolio.maturedCount}",
-                        Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelSmall,
+                        Format.won(portfolio.displayTotal),
+                        Modifier.fillMaxWidth(),
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = colors.onPrimaryContainer,
+                        autoSize = TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = 34.sp),
+                        maxLines = 1,
                     )
+                    if (portfolio.displayTotal != portfolio.principal) {
+                        Text(
+                            "납입 원금 ${Format.won(portfolio.principal)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onPrimaryContainer.copy(alpha = 0.8f),
+                        )
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ProgressTrack(
+                        progress = portfolio.progress,
+                        height = 6.dp,
+                        trackColor = colors.onPrimaryContainer.copy(alpha = 0.14f),
+                        progressColor = colors.primary,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "목표 ${Format.won(portfolio.target)}",
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onPrimaryContainer.copy(alpha = 0.85f),
+                            autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 13.sp),
+                            maxLines = 1,
+                        )
+                        Text(Format.percent(portfolio.progress), style = MaterialTheme.typography.labelLarge, color = colors.onPrimaryContainer)
+                    }
+                }
+                HorizontalDivider(thickness = CupertinoTheme.hairline, color = colors.onPrimaryContainer.copy(alpha = 0.14f))
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "예상 세후 이자",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.onPrimaryContainer.copy(alpha = 0.85f),
+                        )
+                        Text(
+                            Format.won(portfolio.interest),
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.onPrimaryContainer,
+                            textAlign = TextAlign.End,
+                            autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 15.sp),
+                            maxLines = 1,
+                        )
+                    }
+                    val event = when {
+                        portfolio.nextDeposit != null -> "다음 납입 ${Format.shortDate(portfolio.nextDeposit)}"
+                        portfolio.nearestMaturity != null -> "가까운 만기 ${Format.dDay(portfolio.nearestMaturity)}"
+                        portfolio.activeCount > 0 -> "진행 중"
+                        else -> "모두 만기"
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = colors.surface.copy(alpha = 0.72f),
+                            contentColor = colors.onPrimaryContainer,
+                        ) {
+                            Text(event, Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            "${Format.shortDate(today)} 기준",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onPrimaryContainer.copy(alpha = 0.78f),
+                        )
+                    }
                 }
             }
         }
@@ -359,6 +497,7 @@ private fun PortfolioCard(portfolio: SavingsPortfolio, today: LocalDate) {
 @Composable
 private fun SwipeableSavingsCard(
     entry: SavingsEntry,
+    today: LocalDate,
     isPendingDelete: Boolean,
     isDeleting: Boolean,
     onEdit: () -> Unit,
@@ -385,7 +524,7 @@ private fun SwipeableSavingsCard(
 
     SwipeToDismissBox(
         state = dismissState,
-        modifier = Modifier.clip(CupertinoTheme.groupShape),
+        modifier = Modifier.clip(CupertinoTheme.cardShape),
         enableDismissFromStartToEnd = false,
         enableDismissFromEndToStart = true,
         gesturesEnabled = !isDeleting,
@@ -401,7 +540,7 @@ private fun SwipeableSavingsCard(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(if (reveal) colors.error else Color.Transparent, CupertinoTheme.groupShape)
+                    .background(if (reveal) colors.error else Color.Transparent, CupertinoTheme.cardShape)
                     .padding(horizontal = 24.dp),
                 contentAlignment = Alignment.CenterEnd,
             ) {
@@ -419,6 +558,7 @@ private fun SwipeableSavingsCard(
     ) {
         SavingsCard(
             entry = entry,
+            today = today,
             onClick = onEdit,
             onRequestDelete = onRequestDelete,
         )
@@ -428,12 +568,46 @@ private fun SwipeableSavingsCard(
 @Composable
 private fun SavingsCard(
     entry: SavingsEntry,
+    today: LocalDate,
     onClick: () -> Unit,
     onRequestDelete: () -> Unit,
 ) {
     val (savings, status) = entry
     val colors = MaterialTheme.colorScheme
-    GroupCard {
+    val amountLabel = when {
+        status.isMatured && (savings.type == SavingsType.REGULAR_INSTALLMENT || savings.finalAmount > 0L) -> "만기 금액"
+        savings.type == SavingsType.FIXED_DEPOSIT -> "정기예금 · 예치 원금"
+        savings.type == SavingsType.REGULAR_INSTALLMENT -> "현재 예상 금액"
+        else -> "${savings.type.shortTitle} · ${if (savings.usesAutoMonthlyAccrual) "현재 예상 금액" else "현재 금액"}"
+    }
+    val progressLeft = "${Format.percent(status.progress)} · ${progressFooterDetail(savings, status, today)}"
+    val targetText = when {
+        savings.type == SavingsType.FIXED_DEPOSIT ->
+            if (savings.finalAmount > 0L) "만기 ${Format.compactWon(savings.finalAmount)}" else "원금 ${Format.compactWon(savings.currentAmount)}"
+        savings.finalAmount <= 0L && (savings.isOpenEnded || savings.type == SavingsType.FREE_INSTALLMENT) -> "목표 미설정"
+        else -> "목표 ${Format.compactWon(savings.finalAmount)}"
+    }
+    val metaText = when {
+        savings.type == SavingsType.FIXED_DEPOSIT ->
+            if (savings.taxType.isSkipped) "연 ${Format.rate(savings.interestRate)}" else "연 ${Format.rate(savings.interestRate)} · ${savings.taxType.shortTitle}"
+        savings.type == SavingsType.FREE_INSTALLMENT && savings.freeDepositMode == FreeDepositMode.DIRECT ->
+            "자유 납입 · 연 ${Format.rate(savings.interestRate)}"
+        savings.isOpenEnded && savings.monthlyAmount <= 0L ->
+            "자유 납입 · 연 ${Format.rate(savings.interestRate)}"
+        savings.type == SavingsType.YOUTH_POLICY && savings.monthlyBenefit > 0L ->
+            "월 ${Format.compactWon(savings.monthlyAmount)} (+${Format.compactWon(savings.monthlyBenefit)}) · 연 ${Format.rate(savings.interestRate)}"
+        else -> "월 ${Format.compactWon(savings.monthlyAmount)} · 연 ${Format.rate(savings.interestRate)}"
+    }
+    val schedule = when {
+        status.nextDepositDate != null -> "다음 납입 ${Format.shortDate(status.nextDepositDate)}"
+        savings.isOpenEnded -> "만기 없음"
+        else -> "만기 ${Format.shortDate(savings.maturityDate)}"
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = CupertinoTheme.cardShape,
+        color = colors.surface,
+    ) {
         Column(
             Modifier
                 .semantics {
@@ -445,11 +619,11 @@ private fun SavingsCard(
                     )
                 }
                 .clickable(role = Role.Button, onClickLabel = "적금 수정", onClick = onClick)
-                .padding(16.dp),
+                .padding(18.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    savings.name,
+                    savings.name.trim().ifEmpty { "내 적금" },
                     Modifier.weight(1f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -457,41 +631,76 @@ private fun SavingsCard(
                 )
                 Surface(shape = CircleShape, color = colors.primaryContainer, contentColor = colors.onPrimaryContainer) {
                     Text(
-                        Format.dDay(status.daysToMaturity),
+                        widgetBadgeText(savings, status),
                         Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                         style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
                     )
                 }
+                Icon(
+                    painterResource(R.drawable.ic_chevron_right),
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp),
+                    tint = CupertinoTheme.chevronColor(),
+                )
             }
             Spacer(Modifier.height(10.dp))
             Text(
-                if (status.isMatured) "만기 금액" else "현재 금액",
+                amountLabel,
                 color = colors.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 Format.won(status.displayAmount),
                 Modifier.fillMaxWidth(),
                 style = MaterialTheme.typography.headlineMedium,
-                autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = 28.sp),
+                autoSize = TextAutoSize.StepBased(minFontSize = 15.sp, maxFontSize = 28.sp),
                 maxLines = 1,
             )
             Spacer(Modifier.height(8.dp))
             ProgressTrack(status.progress)
             Spacer(Modifier.height(6.dp))
-            Text(
-                "${Format.percent(status.progress)} · ${status.paidCount}/${status.totalCount}회 · 목표 ${Format.won(savings.finalAmount)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    progressLeft,
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 13.sp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    targetText,
+                    Modifier.weight(1.2f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    textAlign = TextAlign.End,
+                    autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 13.sp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Hairline(Modifier.padding(vertical = 10.dp), inset = 0.dp)
-            val schedule = status.nextDepositDate?.let { "다음 납입 ${Format.shortDate(it)}" }
-                ?: "만기일 ${Format.fullDate(savings.maturityDate)}"
-            Text(
-                "월 ${Format.compactWon(savings.monthlyAmount)} · 연 ${Format.rate(savings.interestRate)} · $schedule",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    metaText,
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 13.sp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    schedule,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -499,26 +708,62 @@ private fun SavingsCard(
 @Composable
 private fun EmptyState(onAdd: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    GroupCard {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = CupertinoTheme.cardShape,
+        color = colors.surface,
+    ) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 40.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 38.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
-                Modifier.size(66.dp).background(colors.primaryContainer, CupertinoTheme.groupShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(painterResource(R.drawable.ic_savings_book), null, Modifier.size(38.dp), tint = colors.primary)
+            Box(Modifier.height(140.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .size(width = 150.dp, height = 91.dp)
+                        .offset(y = (-6).dp)
+                        .rotate(-12f)
+                        .background(colors.primaryContainer, RoundedCornerShape(15.dp)),
+                )
+                Box(
+                    Modifier
+                        .size(width = 155.dp, height = 94.dp)
+                        .rotate(5f)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(colors.primary, colors.primary.copy(alpha = 0.84f)),
+                            ),
+                        ),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    CoinLinesWatermark(Color.White.copy(alpha = 0.33f), Modifier.matchParentSize())
+                    Icon(
+                        painterResource(R.drawable.ic_savings_book),
+                        contentDescription = null,
+                        modifier = Modifier.padding(start = 20.dp).size(40.dp),
+                        tint = Color.White,
+                    )
+                }
             }
-            Text("등록된 적금이 없어요", style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+            Text("첫 적금을 등록해 보세요", style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
             Text(
-                "첫 적금을 추가하면 현재 원금과 다음 납입일을 홈 화면에서 확인할 수 있어요.",
+                "납입할 때마다 쌓이는 원금과\n만기까지 남은 날을 확인할 수 있어요.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
-            Button(onClick = onAdd, shape = CupertinoTheme.groupShape) { Text("적금 추가") }
+            Spacer(Modifier.height(4.dp))
+            Button(
+                onClick = onAdd,
+                shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = colors.onPrimary),
+            ) {
+                Icon(painterResource(R.drawable.ic_add), null, Modifier.padding(end = 6.dp).size(18.dp))
+                Text("적금 추가", style = MaterialTheme.typography.titleMedium)
+            }
         }
     }
 }

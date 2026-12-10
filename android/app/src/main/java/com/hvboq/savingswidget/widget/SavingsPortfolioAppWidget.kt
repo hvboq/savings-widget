@@ -56,13 +56,15 @@ class SavingsPortfolioAppWidget : GlanceAppWidget() {
         provideContent {
             val items by repository.savings.collectAsState(initial)
             currentState(REFRESH_KEY) // 자정·시간 변경 갱신 시 다시 그리기 위해 구독
+            val liveFontScale = androidx.glance.LocalContext.current.resources.configuration.fontScale
+                .let { if (it.isFinite() && it > 0f) it else fontScale }
             SavingsWidgetTheme {
                 SavingsPortfolioWidgetContent(
                     items = items,
                     today = LocalDate.now(),
                     onClick = widgetTapAction(context, portfolioDeepLinkUri(items.isEmpty())),
                     onItemClick = { savingsId -> widgetTapAction(context, savingsDeepLinkUri(savingsId)) },
-                    fontScale = fontScale,
+                    fontScale = liveFontScale,
                 )
             }
         }
@@ -77,7 +79,7 @@ internal data class PortfolioSavingsRecord(
     val savings: Savings,
     val status: SavingsStatus,
 ) {
-    val name: String get() = savings.name.ifEmpty { "내 적금" }
+    val name: String get() = savings.name.trim().ifEmpty { "내 적금" }
 }
 
 /** iOS `WidgetPortfolioSnapshot`과 동일한 규칙으로 전체 적금을 집계한다. */
@@ -116,12 +118,18 @@ internal class WidgetPortfolioSnapshot(items: List<Savings>, today: LocalDate) {
             else -> 0.0
         }
         nextDeposit = records.mapNotNull { it.status.nextDepositDate }.minOrNull()
-        nextMaturity = records.map { it.savings.maturityDate }.filter { !it.isBefore(today) }.minOrNull()
+        nextMaturity = records.filter { !it.savings.isOpenEnded }
+            .map { it.savings.maturityDate }
+            .filter { !it.isBefore(today) }
+            .minOrNull()
         topSavings = records.sortedByDescending { it.status.displayAmount }.take(5)
     }
 
-    fun maturityBadgeText(today: LocalDate): String =
-        nextMaturity?.let { Format.dDay(ChronoUnit.DAYS.between(today, it)) } ?: "모두 만기"
+    fun maturityBadgeText(today: LocalDate): String = when {
+        nextMaturity != null -> Format.dDay(ChronoUnit.DAYS.between(today, nextMaturity))
+        activeCount > 0 -> "진행 중"
+        else -> "모두 만기"
+    }
 
     companion object {
         private val LONG_MIN = BigDecimal.valueOf(Long.MIN_VALUE)
@@ -198,7 +206,7 @@ private fun ColumnScope.PortfolioSummary(
     val amount = Format.won(snapshot.totalDisplayAmount)
     val title = "전체 적금 ${snapshot.totalCount}개"
     val badge = snapshot.maturityBadgeText(today)
-    val estimatedBadgeWidth = if (badge == "모두 만기") 62.dp else 48.dp
+    val estimatedBadgeWidth = if (badge == "모두 만기" || badge == "진행 중") 62.dp else 48.dp
     val titleWidth = (width - estimatedBadgeWidth - 6.dp).coerceAtLeast(56.dp)
     Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(

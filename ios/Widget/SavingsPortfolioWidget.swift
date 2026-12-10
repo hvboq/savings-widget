@@ -112,7 +112,7 @@ private struct PortfolioContent: View {
                     Text("가까운 만기").font(.caption2).foregroundStyle(.secondary)
                     WidgetDayBadge(text: Format.dDay(entry.today.days(until: next)))
                 } else {
-                    WidgetDayBadge(text: "모두 만기")
+                    WidgetDayBadge(text: snapshot.activeCount > 0 ? "진행 중" : "모두 만기")
                 }
                 if family == .systemLarge {
                     Spacer(minLength: 2)

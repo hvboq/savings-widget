@@ -7,7 +7,11 @@ import androidx.glance.appwidget.testing.unit.runGlanceAppWidgetUnitTest
 import androidx.glance.testing.unit.hasContentDescriptionEqualTo
 import androidx.glance.testing.unit.hasText
 import androidx.glance.testing.unit.hasTextEqualTo
+import com.hvboq.savingswidget.model.FreeDepositMode
 import com.hvboq.savingswidget.model.Savings
+import com.hvboq.savingswidget.model.SavingsCalculator
+import com.hvboq.savingswidget.model.SavingsType
+import com.hvboq.savingswidget.model.TaxType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -385,5 +389,149 @@ class SavingsWidgetContentTest {
         }
 
         onAllNodes(hasContentDescriptionEqualTo("진행률 0%")).assertCountEquals(3)
+    }
+
+    @Test
+    fun blankNamesAndEmptyIds_fallbackToDefaultLabelAndAddDeepLink() = runGlanceAppWidgetUnitTest {
+        assertEquals("savingswidget://add", savingsDeepLinkString(""))
+        val blankPortfolioRecord = PortfolioSavingsRecord(savings.copy(name = " \t\n "), SavingsCalculator.status(savings, today))
+        assertEquals("내 적금", blankPortfolioRecord.name)
+
+        setAppWidgetSize(DpSize(160.dp, 160.dp))
+        provideComposable { SavingsWidgetContent(savings.copy(name = "  \n "), today) }
+
+        onNode(hasTextEqualTo("내 적금")).assertExists()
+    }
+
+    @Test
+    fun fixedDeposit_smallWideAndRow_showRemainingPeriodAndDepositPrincipal() {
+        val deposit = Savings(
+            id = "dep-widget",
+            name = "정기예금 1년",
+            startDate = LocalDate.of(2026, 1, 10),
+            maturityDate = LocalDate.of(2027, 1, 10),
+            currentAmount = 10_000_000L,
+            currentAmountDate = LocalDate.of(2026, 1, 10),
+            monthlyAmount = 0L,
+            finalAmount = 10_296_100L,
+            interestRate = 3.5,
+            type = SavingsType.FIXED_DEPOSIT,
+        )
+        val checkDate = LocalDate.of(2026, 12, 4) // 1개월 6일 남음, D-37
+
+        runGlanceAppWidgetUnitTest {
+            setAppWidgetSize(DpSize(160.dp, 160.dp))
+            provideComposable { SavingsWidgetContent(deposit, checkDate) }
+            onNode(hasTextEqualTo("예치 원금")).assertExists()
+            onNode(hasTextEqualTo("10,000,000원")).assertExists()
+            onNode(hasTextEqualTo("1개월 6일 남음")).assertExists()
+            onNode(hasTextEqualTo("D-37")).assertExists()
+        }
+
+        runGlanceAppWidgetUnitTest {
+            setAppWidgetSize(DpSize(300.dp, 160.dp))
+            provideComposable { SavingsWidgetContent(deposit, checkDate) }
+            onNode(hasTextEqualTo("남은 기간")).assertExists()
+            onNode(hasTextEqualTo("1개월 6일")).assertExists()
+            onNode(hasTextEqualTo("2027.01.10")).assertExists()
+        }
+
+        runGlanceAppWidgetUnitTest {
+            setAppWidgetSize(DpSize(220.dp, 60.dp))
+            provideComposable { SavingsWidgetContent(deposit, checkDate) }
+            onNode(hasTextEqualTo("1개월 6일")).assertExists()
+            onNode(hasTextEqualTo("D-37")).assertExists()
+        }
+    }
+
+    @Test
+    fun fixedDeposit_matured_showsCompletedAndFinalAmount() = runGlanceAppWidgetUnitTest {
+        val deposit = Savings(
+            id = "dep-matured",
+            name = "정기예금 만기",
+            startDate = LocalDate.of(2026, 1, 10),
+            maturityDate = LocalDate.of(2027, 1, 10),
+            currentAmount = 10_000_000L,
+            currentAmountDate = LocalDate.of(2026, 1, 10),
+            monthlyAmount = 0L,
+            finalAmount = 10_296_100L,
+            interestRate = 3.5,
+            type = SavingsType.FIXED_DEPOSIT,
+        )
+        setAppWidgetSize(DpSize(160.dp, 160.dp))
+        provideComposable { SavingsWidgetContent(deposit, LocalDate.of(2027, 1, 10)) }
+        onNode(hasTextEqualTo("만기 금액")).assertExists()
+        onNode(hasTextEqualTo("10,296,100원")).assertExists()
+        onNode(hasTextEqualTo("만기 완료")).assertExists()
+    }
+
+    @Test
+    fun openEndedHousing_smallWideAndRow_showInstallmentBadgeAndNoMaturity() {
+        val housing = Savings(
+            id = "house-widget",
+            name = "주택청약종합저축",
+            startDate = LocalDate.of(2026, 1, 10),
+            maturityDate = LocalDate.of(2027, 1, 10),
+            currentAmount = 100_000L,
+            currentAmountDate = LocalDate.of(2026, 1, 10),
+            monthlyAmount = 100_000L,
+            finalAmount = 0L,
+            interestRate = 2.8,
+            type = SavingsType.HOUSING_SUBSCRIPTION,
+            hasMaturity = false,
+            taxType = TaxType.SKIPPED,
+        )
+        val checkDate = LocalDate.of(2026, 4, 10) // 4회차
+
+        runGlanceAppWidgetUnitTest {
+            setAppWidgetSize(DpSize(160.dp, 160.dp))
+            provideComposable { SavingsWidgetContent(housing, checkDate) }
+            onNode(hasTextEqualTo("4회차")).assertExists()
+            onNode(hasTextEqualTo("4회 납입")).assertExists()
+        }
+
+        runGlanceAppWidgetUnitTest {
+            setAppWidgetSize(DpSize(300.dp, 160.dp))
+            provideComposable { SavingsWidgetContent(housing, checkDate) }
+            onNode(hasTextEqualTo("목표 금액")).assertExists()
+            onNode(hasTextEqualTo("미설정")).assertExists()
+            onNode(hasTextEqualTo("납입 회차")).assertExists()
+            onNode(hasTextEqualTo("4회")).assertExists()
+        }
+
+        runGlanceAppWidgetUnitTest {
+            setAppWidgetSize(DpSize(220.dp, 60.dp))
+            provideComposable { SavingsWidgetContent(housing, checkDate) }
+            onNode(hasTextEqualTo("4회차")).assertExists()
+            onNode(hasTextEqualTo("청약")).assertExists()
+        }
+    }
+
+    @Test
+    fun portfolioSnapshot_excludesOpenEndedHousingFromNextMaturityAndShowsActiveBadge() = runGlanceAppWidgetUnitTest {
+        val openHousing = Savings(
+            id = "open-h",
+            name = "청약",
+            startDate = LocalDate.of(2026, 1, 10),
+            maturityDate = LocalDate.of(2026, 12, 10), // 가까워 보이지만 무기한이라 제외되어야 함
+            currentAmount = 1_200_000L,
+            currentAmountDate = today,
+            monthlyAmount = 100_000L,
+            finalAmount = 6_000_000L,
+            interestRate = 2.8,
+            type = SavingsType.HOUSING_SUBSCRIPTION,
+            hasMaturity = false,
+            freeDepositMode = FreeDepositMode.DIRECT,
+        )
+        val snapshotOnlyOpen = WidgetPortfolioSnapshot(listOf(openHousing), today)
+        assertNull(snapshotOnlyOpen.nextMaturity)
+        assertEquals("진행 중", snapshotOnlyOpen.maturityBadgeText(today))
+
+        val snapshotMixed = WidgetPortfolioSnapshot(listOf(openHousing, savings), today)
+        assertEquals(savings.maturityDate, snapshotMixed.nextMaturity)
+
+        setAppWidgetSize(DpSize(170.dp, 170.dp))
+        provideComposable { SavingsPortfolioWidgetContent(listOf(openHousing), today) }
+        onNode(hasTextEqualTo("진행 중")).assertExists()
     }
 }

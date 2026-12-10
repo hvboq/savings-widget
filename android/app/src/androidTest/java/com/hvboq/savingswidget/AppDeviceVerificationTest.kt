@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -48,6 +49,7 @@ import com.hvboq.savingswidget.ui.SavingsListScreen
 import com.hvboq.savingswidget.ui.SavingsPortfolio
 import com.hvboq.savingswidget.ui.SavingsSort
 import com.hvboq.savingswidget.ui.SavingsTheme
+import com.hvboq.savingswidget.ui.WidgetPreviewSize
 import com.hvboq.savingswidget.widget.SavingsPortfolioWidgetReceiver
 import com.hvboq.savingswidget.widget.SavingsWidgetReceiver
 import com.hvboq.savingswidget.widget.WidgetUpdater
@@ -113,6 +115,9 @@ class AppDeviceVerificationTest {
     fun manifestDeepLinksAndWidgetReceivers_areRegistered() {
         val pm = context.packageManager
         val pkg = context.packageName
+        val appInfo = pm.getApplicationInfo(pkg, 0)
+        assertEquals(37, appInfo.targetSdkVersion)
+        assertEquals(0, appInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP)
         val mainActivityName = MainActivity::class.java.name
 
         for (uri in listOf(
@@ -294,15 +299,6 @@ class AppDeviceVerificationTest {
                 densityDpi = densityDpi,
                 expectedFontScale = expectedFontScale,
                 night = night,
-                interaction = { root ->
-                    // 3단 세그먼트 컨트롤('한 줄' / '소형' / '와이드')의 첫 번째 세그먼트를 탭한다.
-                    val density = root.resources.displayMetrics.density
-                    val horizontalPadding = 20f * density
-                    val segWidth = (root.width - horizontalPadding * 2f) / 3f
-                    val tapX = horizontalPadding + segWidth * 0.5f
-                    val tapY = (48f + 12f + 24f + 10f + 26f) * density
-                    dispatchTap(root, tapX, tapY)
-                },
             ) {
                 SavingsEditScreen(
                     initial = activeSavings,
@@ -310,6 +306,7 @@ class AppDeviceVerificationTest {
                     onSave = {},
                     onDelete = {},
                     onBack = {},
+                    initialPreviewSize = WidgetPreviewSize.Row,
                 )
             }
 
@@ -320,14 +317,6 @@ class AppDeviceVerificationTest {
                 densityDpi = densityDpi,
                 expectedFontScale = expectedFontScale,
                 night = night,
-                interaction = { root ->
-                    val density = root.resources.displayMetrics.density
-                    val horizontalPadding = 20f * density
-                    val segWidth = (root.width - horizontalPadding * 2f) / 3f
-                    val tapX = horizontalPadding + segWidth * 2.5f
-                    val tapY = (48f + 12f + 24f + 10f + 26f) * density
-                    dispatchTap(root, tapX, tapY)
-                },
             ) {
                 SavingsEditScreen(
                     initial = activeSavings,
@@ -335,6 +324,7 @@ class AppDeviceVerificationTest {
                     onSave = {},
                     onDelete = {},
                     onBack = {},
+                    initialPreviewSize = WidgetPreviewSize.Wide,
                 )
             }
 
@@ -494,19 +484,6 @@ class AppDeviceVerificationTest {
             latch.await(2, TimeUnit.SECONDS)
         }
         Thread.sleep(150)
-    }
-
-    private fun dispatchTap(target: View, x: Float, y: Float) {
-        val downTime = SystemClock.uptimeMillis()
-        val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0)
-        val up = MotionEvent.obtain(downTime, downTime + 40L, MotionEvent.ACTION_UP, x, y, 0)
-        try {
-            target.dispatchTouchEvent(down)
-            target.dispatchTouchEvent(up)
-        } finally {
-            down.recycle()
-            up.recycle()
-        }
     }
 
     private fun dispatchVerticalSwipe(target: View, x: Float, startY: Float, endY: Float) {

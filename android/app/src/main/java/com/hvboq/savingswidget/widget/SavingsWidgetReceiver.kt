@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -19,6 +20,9 @@ class SavingsWidgetReceiver : GlanceAppWidgetReceiver() {
             CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                 try {
                     WidgetUpdater.refreshAllForDateChange(context, replaceSchedule = true)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
                 } finally {
                     pendingResult.finish()
                 }

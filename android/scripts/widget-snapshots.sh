@@ -60,6 +60,14 @@ mkdir -p "$OUT"
 rm -f "$OUT"/*.png
 while IFS= read -r f; do
   [[ -n "$f" ]] || continue
+  if [[ "$f" == */* || "$f" == .* || "$f" != *.png ]]; then
+    echo "건너뛴 비정상 스냅샷 파일명: $f" >&2
+    continue
+  fi
   "$ADB" "${ADB_ARGS[@]}" exec-out run-as "$PKG" cat "files/snapshots/$f" > "$OUT/$f"
 done < <("$ADB" "${ADB_ARGS[@]}" shell run-as "$PKG" ls files/snapshots | tr -d '\r')
+if ! compgen -G "$OUT/*.png" >/dev/null; then
+  echo "추출된 위젯 스냅샷 PNG가 없습니다." >&2
+  exit 1
+fi
 ls -l "$OUT"

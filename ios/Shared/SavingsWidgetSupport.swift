@@ -5,7 +5,11 @@ enum SavingsDeepLink: Equatable, Sendable {
     case savings(id: String)
     case portfolio
 
+    static let maxURILength = 512
+    static let maxSavingsIDLength = 128
+
     init?(url: URL) {
+        guard url.absoluteString.utf8.count <= Self.maxURILength else { return nil }
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.scheme?.lowercased() == "savingswidget",
               parts.user == nil, parts.password == nil, parts.port == nil,
@@ -20,6 +24,8 @@ enum SavingsDeepLink: Equatable, Sendable {
             let segment = path.dropFirst()
             guard !segment.isEmpty, !segment.contains("/"),
                   let id = segment.removingPercentEncoding else { return nil }
+            guard !id.isEmpty, id.utf8.count <= Self.maxSavingsIDLength,
+                  !id.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else { return nil }
             self = .savings(id: id)
         default:
             return nil
@@ -39,40 +45,101 @@ enum SavingsWidgetSupport {
     }
 
     static func nextMidnightRefreshDate(after date: Date, in calendar: Calendar = .current) -> Date {
-        calendar.dateInterval(of: .day, for: date)!.end.addingTimeInterval(60)
+        guard date.timeIntervalSinceReferenceDate.isFinite,
+              let interval = calendar.dateInterval(of: .day, for: date) else {
+            let base = date.timeIntervalSinceReferenceDate.isFinite ? date : Date()
+            return base.addingTimeInterval(86_400)
+        }
+        return interval.end.addingTimeInterval(60)
     }
 
     static func widgetURL(for savingsID: String?) -> URL {
-        guard let savingsID else { return URL(string: "savingswidget://add")! }
+        guard let savingsID, !savingsID.isEmpty else { return URL(string: "savingswidget://add")! }
         return URL(string: "savingswidget://savings")!.appending(component: savingsID, directoryHint: .notDirectory)
     }
 
     static func inlineSummary(for record: WidgetSavingsRecord?) -> String {
         guard let record else { return "적금을 추가하세요" }
         let status = record.status
+        if record.savings.type == .deposit {
+            let remaining = status.isMatured ? "만기" : "\(Format.remainingPeriod(record.today, record.savings.maturityDate)) 남음"
+            return "\(record.name) · \(Format.compactWon(status.displayAmount)) · \(remaining)"
+        }
+        if record.savings.isOpenEnded {
+            let badge = status.paidCount > 0 ? "\(status.paidCount)회차" : "청약"
+            return "\(record.name) · \(Format.compactWon(status.displayAmount)) · \(badge)"
+        }
         let remaining = status.isMatured ? "만기" : Format.dDay(status.daysToMaturity)
         return "\(record.name) · \(Format.compactWon(status.displayAmount)) · \(remaining)"
     }
 }
 
-struct WidgetSavingsRecord: Identifiable {
+struct WidgetSavingsRecord: Identifiable, Sendable {
     let savings: Savings
+    let today: CalendarDate
     let status: SavingsStatus
     var id: String { savings.id }
-    var name: String { savings.name.isEmpty ? "내 적금" : savings.name }
+    var name: String {
+        let trimmed = savings.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "내 적금" : trimmed
+    }
+
+    var badgeText: String {
+        if savings.isOpenEnded {
+            return status.paidCount > 0 ? "\(status.paidCount)회차" : "청약"
+        }
+        return Format.dDay(status.daysToMaturity)
+    }
+
+    var widgetAmountLabel: String {
+        if status.isMatured && (savings.type == .regular || savings.finalAmount > 0) {
+            return "만기 금액"
+        }
+        switch savings.type {
+        case .deposit: return "예치 원금"
+        case .regular: return "현재 예상 금액"
+        case .free, .housing, .youth:
+            return savings.usesAutoMonthlyAccrual ? "현재 예상 금액" : "현재 금액"
+        }
+    }
+
+    var progressFooterDetail: String {
+        switch savings.type {
+        case .deposit:
+            if status.isMatured { return "만기 완료" }
+            if status.daysToMaturity == 0 { return "오늘 만기" }
+            return "\(Format.remainingPeriod(today, savings.maturityDate)) 남음"
+        case .housing where savings.isOpenEnded:
+            return "\(status.paidCount)회 납입"
+        case .free where savings.freeDepositMode == .direct:
+            return status.isMatured ? "만기 완료" : "\(Format.remainingPeriod(today, savings.maturityDate)) 남음"
+        default:
+            return "\(status.paidCount)/\(status.totalCount)회"
+        }
+    }
 
     var upcomingDeposits: ArraySlice<CalendarDate> {
-        SavingsCalculator.depositDates(savings.startDate, savings.maturityDate)
+        guard savings.usesAutoMonthlyAccrual else { return [] }
+        if savings.isOpenEnded {
+            guard savings.monthlyAmount > 0 else { return [] }
+            return SavingsCalculator.openEndedDepositDates(savings.startDate)
+                .dropFirst(status.paidCount).prefix(3)
+        }
+        if savings.type == .housing && savings.monthlyAmount <= 0 {
+            return []
+        }
+        return SavingsCalculator.depositDates(savings.startDate, savings.maturityDate)
             .dropFirst(status.paidCount).prefix(3)
     }
 
     init(_ savings: Savings, today: CalendarDate) {
         self.savings = savings
+        self.today = today
         status = SavingsCalculator.status(savings, today)
     }
 }
 
-struct WidgetPortfolioSnapshot {
+struct WidgetPortfolioSnapshot: Sendable {
     let totalDisplayAmount: Int64
     let totalFinalAmount: Int64
     let totalExpectedInterest: Int64
@@ -104,7 +171,7 @@ struct WidgetPortfolioSnapshot {
             progress = totalCount > 0 && maturedCount == totalCount ? 1 : 0
         }
         nextDeposit = records.compactMap(\.status.nextDepositDate).min()
-        nextMaturity = records.map(\.savings.maturityDate).filter { $0 >= today }.min()
+        nextMaturity = records.filter { !$0.savings.isOpenEnded }.map(\.savings.maturityDate).filter { $0 >= today }.min()
         topSavings = Array(records.sorted { $0.status.displayAmount > $1.status.displayAmount }.prefix(5))
     }
 }

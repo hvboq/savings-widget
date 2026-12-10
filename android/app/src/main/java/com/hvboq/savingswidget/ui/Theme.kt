@@ -7,9 +7,12 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -17,9 +20,9 @@ import androidx.compose.ui.unit.sp
 val LightColors = lightColorScheme(
     primary = Color(0xFF248A3D), onPrimary = Color.White,
     primaryContainer = Color(0xFFE2F6E7), onPrimaryContainer = Color(0xFF0A3D18),
-    secondary = Color(0xFF007AFF), onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE5F1FF), onSecondaryContainer = Color(0xFF0059B7),
-    error = Color(0xFFFF3B30), onError = Color.Black,
+    secondary = Color(0xFF248A3D), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFE2F6E7), onSecondaryContainer = Color(0xFF0A3D18),
+    error = Color(0xFFFF3B30), onError = Color.White,
     background = Color(0xFFF2F2F7), onBackground = Color(0xFF1C1C1E),
     surface = Color.White, onSurface = Color(0xFF1C1C1E),
     surfaceVariant = Color(0xFFE5E5EA), onSurfaceVariant = Color(0xFF6C6C70),
@@ -31,28 +34,58 @@ val LightColors = lightColorScheme(
 val DarkColors = darkColorScheme(
     primary = Color(0xFF30D158), onPrimary = Color(0xFF00210B),
     primaryContainer = Color(0xFF133A1E), onPrimaryContainer = Color(0xFF9DF0B0),
-    secondary = Color(0xFF0A84FF), onSecondary = Color.Black,
-    secondaryContainer = Color(0xFF102F51), onSecondaryContainer = Color(0xFF97C9FF),
-    error = Color(0xFFFF453A), onError = Color.Black,
+    secondary = Color(0xFF30D158), onSecondary = Color(0xFF00210B),
+    secondaryContainer = Color(0xFF133A1E), onSecondaryContainer = Color(0xFF9DF0B0),
+    error = Color(0xFFFF453A), onError = Color.White,
     background = Color.Black, onBackground = Color.White,
     surface = Color(0xFF1C1C1E), onSurface = Color.White,
     surfaceVariant = Color(0xFF2C2C2E), onSurfaceVariant = Color(0xFF98989F),
-    surfaceContainer = Color(0xFF1C1C1E), surfaceContainerHigh = Color(0xFF48484A),
+    surfaceContainer = Color(0xFF1C1C1E), surfaceContainerHigh = Color(0xFF636366),
     surfaceContainerHighest = Color(0xFF2C2C2E), surfaceTint = Color.Transparent,
     outline = Color(0xFF98989F), outlineVariant = Color(0xFF38383A),
 )
 
+private val LocalCupertinoDark = staticCompositionLocalOf { false }
+
 internal object CupertinoTheme {
-    val groupShape = RoundedCornerShape(16.dp)
+    val cardShape = RoundedCornerShape(20.dp)
+    val groupShape = RoundedCornerShape(14.dp)
+    val alertShape = RoundedCornerShape(14.dp)
     val hairline = 0.5.dp
 
-    private fun type(size: Int, height: Int, weight: FontWeight = FontWeight.Normal) =
-        TextStyle(fontSize = size.sp, lineHeight = height.sp, fontWeight = weight, fontFeatureSettings = "tnum")
+    @Composable
+    fun fillTertiary(): Color =
+        if (LocalCupertinoDark.current) Color(0x3D767680) else Color(0x1F767680)
+
+    @Composable
+    fun segmentedThumbColor(): Color =
+        if (LocalCupertinoDark.current) Color(0xFF636366) else Color.White
+
+    @Composable
+    fun placeholderColor(): Color =
+        if (LocalCupertinoDark.current) Color(0xFF636366) else Color(0xFFAEAEB2)
+
+    @Composable
+    fun chevronColor(): Color =
+        if (LocalCupertinoDark.current) Color(0xFF545458) else Color(0xFFC7C7CC)
+
+    private fun type(
+        size: Int,
+        height: Int,
+        weight: FontWeight = FontWeight.Normal,
+        letterSpacing: TextUnit = TextUnit.Unspecified,
+    ) = TextStyle(
+        fontSize = size.sp,
+        lineHeight = height.sp,
+        fontWeight = weight,
+        letterSpacing = letterSpacing,
+        fontFeatureSettings = "tnum",
+    )
 
     val typography = Typography(
-        headlineLarge = type(34, 41, FontWeight.Bold),
-        headlineMedium = type(28, 34, FontWeight.Bold),
-        titleLarge = type(22, 28, FontWeight.Bold),
+        headlineLarge = type(34, 41, FontWeight.Bold, (-0.5).sp),
+        headlineMedium = type(28, 34, FontWeight.Bold, (-0.3).sp),
+        titleLarge = type(22, 28, FontWeight.Bold, (-0.2).sp),
         titleMedium = type(17, 22, FontWeight.SemiBold),
         bodyLarge = type(17, 24),
         bodyMedium = type(15, 21),
@@ -68,9 +101,11 @@ fun SavingsTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
-        typography = CupertinoTheme.typography,
-        content = content,
-    )
+    CompositionLocalProvider(LocalCupertinoDark provides darkTheme) {
+        MaterialTheme(
+            colorScheme = if (darkTheme) DarkColors else LightColors,
+            typography = CupertinoTheme.typography,
+            content = content,
+        )
+    }
 }

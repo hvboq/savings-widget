@@ -29,10 +29,26 @@ internal enum class SavingsSort(val label: String) {
     fun sort(entries: List<SavingsEntry>): List<SavingsEntry> = when (this) {
         Default -> entries
         MaturitySoon -> entries.sortedWith(
-            compareBy<SavingsEntry> { it.status.isMatured }
-                .thenBy { if (it.status.isMatured) -it.status.daysToMaturity else it.status.daysToMaturity }
-                .thenBy { it.savings.maturityDate }
-                .thenBy { it.savings.name },
+            compareBy<SavingsEntry> {
+                when {
+                    it.status.isMatured -> 2
+                    it.savings.isOpenEnded -> 1
+                    else -> 0
+                }
+            }
+                .thenComparator { a, b ->
+                    when {
+                        a.status.isMatured -> b.status.daysToMaturity.compareTo(a.status.daysToMaturity)
+                        a.savings.isOpenEnded -> 0
+                        else -> a.status.daysToMaturity.compareTo(b.status.daysToMaturity)
+                    }
+                }
+                .thenComparator { a, b ->
+                    if (a.savings.isOpenEnded) 0 else a.savings.maturityDate.compareTo(b.savings.maturityDate)
+                }
+                .thenComparator { a, b ->
+                    if (a.savings.isOpenEnded) 0 else a.savings.name.compareTo(b.savings.name)
+                },
         )
         AmountHigh -> entries.sortedWith(
             compareByDescending<SavingsEntry> { it.status.displayAmount }
@@ -90,7 +106,11 @@ internal class SavingsPortfolio(items: List<Savings>, today: LocalDate) {
     }
 
     val nextDeposit: LocalDate? = entries.mapNotNull { it.status.nextDepositDate }.minOrNull()
-    val nearestMaturity: Long? = entries.map { it.status.daysToMaturity }.filter { it >= 0 }.minOrNull()
+    val nearestMaturity: Long? = entries
+        .filter { !it.savings.isOpenEnded }
+        .map { it.status.daysToMaturity }
+        .filter { it >= 0 }
+        .minOrNull()
 
     fun visibleEntries(filter: SavingsFilter, sort: SavingsSort = SavingsSort.Default): List<SavingsEntry> =
         sort.sort(entries.filter { filter.includes(it.status) })

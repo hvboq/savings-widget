@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct SavingsSnapshot: Identifiable {
+struct SavingsSnapshot: Identifiable, Sendable {
     let savings: Savings
     let status: SavingsStatus
     var id: String { savings.id }
@@ -50,13 +50,14 @@ enum SavingsSortOrder: String, CaseIterable, Identifiable, Sendable {
             return records
         case .maturitySoon:
             return records.sorted { lhs, rhs in
-                if lhs.status.isMatured != rhs.status.isMatured {
-                    return !lhs.status.isMatured
+                let lhsRank = lhs.status.isMatured ? 2 : (lhs.savings.isOpenEnded ? 1 : 0)
+                let rhsRank = rhs.status.isMatured ? 2 : (rhs.savings.isOpenEnded ? 1 : 0)
+                if lhsRank != rhsRank { return lhsRank < rhsRank }
+                switch lhsRank {
+                case 0: return lhs.status.daysToMaturity < rhs.status.daysToMaturity
+                case 1: return false
+                default: return lhs.status.daysToMaturity > rhs.status.daysToMaturity
                 }
-                if lhs.status.isMatured {
-                    return lhs.status.daysToMaturity > rhs.status.daysToMaturity
-                }
-                return lhs.status.daysToMaturity < rhs.status.daysToMaturity
             }
         case .amountDesc:
             return records.sorted { $0.status.displayAmount > $1.status.displayAmount }
@@ -108,14 +109,101 @@ struct SavingsScheduleInsight: Equatable, Sendable {
     let isMatured: Bool
 
     init(_ savings: Savings, today: CalendarDate) {
-        let dates = SavingsCalculator.depositDates(savings.startDate, savings.maturityDate)
         let status = SavingsCalculator.status(savings, today)
-        let remaining = dates.dropFirst(status.paidCount)
-        remainingDepositCount = remaining.count
         isMatured = status.isMatured
-
         let principalDecimal = Decimal(status.estimatedPrincipal)
         let monthlyDecimal = Decimal(savings.monthlyAmount)
+
+        if savings.type == .deposit {
+            remainingDepositCount = 0
+            upcomingDeposits = []
+            milestones = Self.elapsedDayMilestones(for: savings, status: status, today: today)
+            return
+        }
+
+        if savings.type == .free && savings.freeDepositMode == .direct {
+            remainingDepositCount = 0
+            upcomingDeposits = []
+            if savings.finalAmount > 0 {
+                milestones = SavingsMilestone.Kind.allCases.map { kind in
+                    if kind == .maturity {
+                        return SavingsMilestone(
+                            kind: kind,
+                            targetAmount: savings.finalAmount,
+                            expectedDate: savings.maturityDate,
+                            isReached: status.isMatured
+                        )
+                    }
+                    let targetDecimal = Decimal(savings.finalAmount) * kind.ratio
+                    let targetAmount = Self.roundedInt64(targetDecimal)
+                    let reached = status.isMatured || Decimal(status.displayAmount) >= targetDecimal
+                    return SavingsMilestone(
+                        kind: kind,
+                        targetAmount: targetAmount,
+                        expectedDate: reached ? nil : savings.maturityDate,
+                        isReached: reached
+                    )
+                }
+            } else {
+                milestones = Self.elapsedDayMilestones(for: savings, status: status, today: today)
+            }
+            return
+        }
+
+        if savings.isOpenEnded {
+            let dates = SavingsCalculator.openEndedDepositDates(savings.startDate)
+            let remaining = dates.dropFirst(status.paidCount)
+            remainingDepositCount = 0
+
+            if savings.monthlyAmount > 0 {
+                upcomingDeposits = remaining.indices.prefix(3).enumerated().map { offset, index in
+                    let total = principalDecimal + monthlyDecimal * Decimal(offset + 1)
+                    return UpcomingDeposit(installment: index + 1, date: dates[index], projectedAmount: Self.exactInt64(total))
+                }
+            } else {
+                upcomingDeposits = []
+            }
+
+            if savings.finalAmount <= 0 {
+                milestones = []
+            } else {
+                milestones = SavingsMilestone.Kind.allCases.map { kind in
+                    let targetDecimal = Decimal(savings.finalAmount) * kind.ratio
+                    let targetAmount = kind == .maturity ? savings.finalAmount : Self.roundedInt64(targetDecimal)
+                    if principalDecimal >= targetDecimal {
+                        return SavingsMilestone(
+                            kind: kind,
+                            targetAmount: targetAmount,
+                            expectedDate: nil,
+                            isReached: true
+                        )
+                    }
+                    var foundDate: CalendarDate?
+                    if savings.monthlyAmount > 0 {
+                        var projected = principalDecimal
+                        for date in remaining {
+                            projected += monthlyDecimal
+                            if projected >= targetDecimal {
+                                foundDate = date
+                                break
+                            }
+                        }
+                    }
+                    return SavingsMilestone(
+                        kind: kind,
+                        targetAmount: targetAmount,
+                        expectedDate: foundDate,
+                        isReached: false
+                    )
+                }
+            }
+            return
+        }
+
+        let dates = SavingsCalculator.depositDates(savings.startDate, savings.maturityDate)
+        let remaining = dates.dropFirst(status.paidCount)
+        let showUpcoming = !(savings.type == .housing && savings.monthlyAmount <= 0)
+        remainingDepositCount = showUpcoming ? remaining.count : 0
 
         milestones = SavingsMilestone.Kind.allCases.map { kind in
             if kind == .maturity {
@@ -163,15 +251,47 @@ struct SavingsScheduleInsight: Equatable, Sendable {
             )
         }
 
-        upcomingDeposits = remaining.indices.prefix(3).enumerated().map { offset, index in
-            let projected: Int64?
-            if savings.monthlyAmount > 0 {
-                let total = principalDecimal + monthlyDecimal * Decimal(offset + 1)
-                projected = Self.exactInt64(total)
-            } else {
-                projected = nil
+        if showUpcoming {
+            upcomingDeposits = remaining.indices.prefix(3).enumerated().map { offset, index in
+                let projected: Int64?
+                if savings.monthlyAmount > 0 {
+                    let total = principalDecimal + monthlyDecimal * Decimal(offset + 1)
+                    projected = Self.exactInt64(total)
+                } else {
+                    projected = nil
+                }
+                return UpcomingDeposit(installment: index + 1, date: dates[index], projectedAmount: projected)
             }
-            return UpcomingDeposit(installment: index + 1, date: dates[index], projectedAmount: projected)
+        } else {
+            upcomingDeposits = []
+        }
+    }
+
+    private static func elapsedDayMilestones(
+        for savings: Savings,
+        status: SavingsStatus,
+        today: CalendarDate
+    ) -> [SavingsMilestone] {
+        let totalDays = savings.startDate.days(until: savings.maturityDate)
+        guard totalDays > 0 else { return [] }
+        let elapsedDays = max(0, savings.startDate.days(until: today))
+        return SavingsMilestone.Kind.allCases.map { kind in
+            if kind == .maturity {
+                return SavingsMilestone(
+                    kind: kind,
+                    targetAmount: savings.finalAmount > 0 ? savings.finalAmount : nil,
+                    expectedDate: savings.maturityDate,
+                    isReached: status.isMatured
+                )
+            }
+            let offset = min(totalDays, max(1, (totalDays * kind.rawValue + 99) / 100))
+            let reached = status.isMatured || elapsedDays * 100 >= totalDays * kind.rawValue
+            return SavingsMilestone(
+                kind: kind,
+                targetAmount: nil,
+                expectedDate: savings.startDate.plusDays(offset),
+                isReached: reached
+            )
         }
     }
 
@@ -192,8 +312,9 @@ struct SavingsScheduleInsight: Equatable, Sendable {
     }
 }
 
-struct PortfolioSummary {
+struct PortfolioSummary: Sendable {
     let current: Decimal
+    let principal: Decimal
     let goal: Decimal
     let interest: Decimal
     let progress: Double
@@ -205,6 +326,7 @@ struct PortfolioSummary {
 
     init(_ records: [SavingsSnapshot], today: CalendarDate) {
         current = records.reduce(0) { $0 + Decimal($1.status.displayAmount) }
+        principal = records.reduce(0) { $0 + Decimal($1.status.estimatedPrincipal) }
         goal = records.reduce(0) { $0 + Decimal($1.savings.finalAmount) }
         interest = records.reduce(0) { $0 + Decimal($1.status.expectedInterest) }
         totalCount = records.count
@@ -215,7 +337,7 @@ struct PortfolioSummary {
             progress = !records.isEmpty && records.allSatisfy(\.status.isMatured) ? 1 : 0
         }
         nextDeposit = records.compactMap(\.status.nextDepositDate).min()
-        nextMaturity = records.map(\.savings.maturityDate).filter { $0 >= today }.min()
+        nextMaturity = records.filter { !$0.savings.isOpenEnded }.map(\.savings.maturityDate).filter { $0 >= today }.min()
     }
 }
 
@@ -264,10 +386,19 @@ struct SavingsSummaryCard: View {
                     .padding(.vertical, 3)
                     .background(CupertinoPalette.onGreenContainer.opacity(0.1), in: .capsule)
             }
-            Text(won(summary.current))
-                .font(.system(.largeTitle, design: .rounded, weight: .bold))
-                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
-                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(won(summary.current))
+                    .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                    .contentTransition(.numericText())
+                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
+                    .accessibilityAddTraits(.isHeader)
+                if summary.current != summary.principal {
+                    Text("납입 원금 \(won(summary.principal))")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(CupertinoPalette.onGreenContainer.opacity(0.78))
+                }
+            }
             VStack(alignment: .leading, spacing: 7) {
                 ProgressView(value: SavingsWidgetSupport.clampedProgress(summary.progress))
                     .tint(CupertinoPalette.green)
@@ -297,7 +428,11 @@ struct SavingsSummaryCard: View {
             CoinLines().foregroundStyle(CupertinoPalette.green.opacity(0.25))
         }
         .background(CupertinoPalette.greenContainer.gradient)
-        .clipShape(.rect(cornerRadius: 22))
+        .clipShape(.rect(cornerRadius: 22, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(CupertinoPalette.green.opacity(0.18), lineWidth: 0.5)
+        }
     }
 
     @ViewBuilder private var dates: some View {

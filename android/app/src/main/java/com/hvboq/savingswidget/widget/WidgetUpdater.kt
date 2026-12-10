@@ -11,14 +11,25 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.CancellationException
 import java.time.Duration
 import java.time.ZonedDateTime
 
 object WidgetUpdater {
     /** 데이터가 바뀌었을 때 단일·포트폴리오 위젯을 모두 다시 그리고 자정 갱신을 동기화한다. */
     suspend fun refresh(context: Context) {
-        SavingsAppWidget().updateAll(context)
-        SavingsPortfolioAppWidget().updateAll(context)
+        try {
+            SavingsAppWidget().updateAll(context)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+        try {
+            SavingsPortfolioAppWidget().updateAll(context)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
         if (hasWidgets(context)) {
             MidnightRefreshWorker.schedule(context)
         } else {
@@ -39,13 +50,37 @@ object WidgetUpdater {
         val now = System.currentTimeMillis()
         singleIds.forEach { id ->
             // 세션이 살아 있어도 다시 그려지도록 위젯 상태를 바꾼다.
-            updateAppWidgetState(context, id) { prefs -> prefs[SavingsAppWidget.REFRESH_KEY] = now }
+            try {
+                updateAppWidgetState(context, id) { prefs -> prefs[SavingsAppWidget.REFRESH_KEY] = now }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
         }
         portfolioIds.forEach { id ->
-            updateAppWidgetState(context, id) { prefs -> prefs[SavingsPortfolioAppWidget.REFRESH_KEY] = now }
+            try {
+                updateAppWidgetState(context, id) { prefs -> prefs[SavingsPortfolioAppWidget.REFRESH_KEY] = now }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
         }
-        if (singleIds.isNotEmpty()) SavingsAppWidget().updateAll(context)
-        if (portfolioIds.isNotEmpty()) SavingsPortfolioAppWidget().updateAll(context)
+        if (singleIds.isNotEmpty()) {
+            try {
+                SavingsAppWidget().updateAll(context)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
+        if (portfolioIds.isNotEmpty()) {
+            try {
+                SavingsPortfolioAppWidget().updateAll(context)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
 
         if (replaceSchedule) {
             MidnightRefreshWorker.reschedule(context)
@@ -78,8 +113,17 @@ class MidnightRefreshWorker(
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
-        WidgetUpdater.refreshAllForDateChange(applicationContext, replaceSchedule = false)
-        return Result.success()
+        return try {
+            WidgetUpdater.refreshAllForDateChange(applicationContext, replaceSchedule = false)
+            Result.success()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (WidgetUpdater.hasAnyWidgetsSync(applicationContext)) {
+                scheduleNext(applicationContext)
+            }
+            Result.success()
+        }
     }
 
     companion object {

@@ -4,10 +4,14 @@ import com.hvboq.savingswidget.model.Savings
 import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.nio.ByteBuffer
+import java.nio.CharBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.UUID
+
+internal const val MAX_DEEP_LINK_URI_LENGTH = 512
+internal const val MAX_SAVINGS_ID_LENGTH = 128
 
 internal sealed interface SavingsDeepLink {
     data object Add : SavingsDeepLink
@@ -47,7 +51,7 @@ internal fun createDeepLinkRequest(
  * - `savingswidget://portfolio`
  */
 internal fun parseSavingsDeepLink(rawUri: String?): SavingsDeepLink? {
-    if (rawUri.isNullOrBlank()) return null
+    if (rawUri.isNullOrBlank() || rawUri.length > MAX_DEEP_LINK_URI_LENGTH) return null
     val uri = runCatching { URI(rawUri) }.getOrNull() ?: return null
     if (!uri.scheme.equals("savingswidget", ignoreCase = true)) return null
     if (uri.isOpaque) return null
@@ -65,7 +69,14 @@ internal fun parseSavingsDeepLink(rawUri: String?): SavingsDeepLink? {
             val segment = rawPath.substring(1)
             if (segment.isEmpty() || '/' in segment) return null
             val decoded = decodePercentEncodedUtf8(segment) ?: return null
-            if (decoded.isEmpty()) null else SavingsDeepLink.Edit(decoded)
+            if (decoded.isEmpty() ||
+                decoded.toByteArray(StandardCharsets.UTF_8).size > MAX_SAVINGS_ID_LENGTH ||
+                decoded.any { it.code < 0x20 || it.code == 0x7F }
+            ) {
+                null
+            } else {
+                SavingsDeepLink.Edit(decoded)
+            }
         }
         else -> null
     }
@@ -81,13 +92,15 @@ internal fun resolveDeepLink(link: SavingsDeepLink, items: List<Savings>?): Deep
     }
 }
 
-/** RFC 3986 경로 세그먼트 퍼센트 디코딩 (`+`는 그대로 유지, 잘못된 UTF-8/16진수는 거부). */
+/** RFC 3986 경로 세그먼트 퍼센트 디코딩 (`+`는 그대로 유지, 잘못된 UTF-8/16진수·고립 서로게이트는 거부). */
 private fun decodePercentEncodedUtf8(segment: String): String? {
     val bytes = ByteArrayOutputStream(segment.length)
+    val encoder = StandardCharsets.UTF_8.newEncoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
     var i = 0
     while (i < segment.length) {
-        val ch = segment[i]
-        if (ch == '%') {
+        if (segment[i] == '%') {
             if (i + 2 >= segment.length) return null
             val hi = hexDigit(segment[i + 1])
             val lo = hexDigit(segment[i + 2])
@@ -95,9 +108,15 @@ private fun decodePercentEncodedUtf8(segment: String): String? {
             bytes.write((hi shl 4) or lo)
             i += 3
         } else {
-            val encoded = ch.toString().toByteArray(StandardCharsets.UTF_8)
-            bytes.write(encoded)
-            i += 1
+            val start = i
+            while (i < segment.length && segment[i] != '%') {
+                i += 1
+            }
+            val encoded = runCatching {
+                encoder.reset()
+                encoder.encode(CharBuffer.wrap(segment, start, i))
+            }.getOrNull() ?: return null
+            bytes.write(encoded.array(), encoded.arrayOffset() + encoded.position(), encoded.remaining())
         }
     }
     val decoder = StandardCharsets.UTF_8.newDecoder()

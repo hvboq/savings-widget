@@ -58,9 +58,26 @@ private struct SingleContent: View {
     let record: WidgetSavingsRecord
     private var item: Savings { record.savings }
     private var status: SavingsStatus { record.status }
-    private var day: String { Format.dDay(status.daysToMaturity) }
+    private var badge: String { record.badgeText }
     private var percent: String { Format.percent(status.progress) }
-    private var amountLabel: String { status.isMatured ? "만기 금액" : "현재 예상 금액" }
+    private var amountLabel: String { record.widgetAmountLabel }
+    private var remainingPeriodText: String {
+        status.isMatured ? "만기 완료" : Format.remainingPeriod(record.today, item.maturityDate)
+    }
+
+    private var rectangularTrailing: String {
+        if item.type == .deposit {
+            return status.isMatured ? Format.dDay(status.daysToMaturity) : Format.remainingPeriod(record.today, item.maturityDate)
+        }
+        return badge
+    }
+
+    private var circularAccessibilityValue: String {
+        if item.type == .deposit && !status.isMatured {
+            return "\(percent), 남은 기간 \(Format.remainingPeriod(record.today, item.maturityDate))"
+        }
+        return status.isMatured ? "만기" : percent
+    }
 
     @ViewBuilder var body: some View {
         switch family {
@@ -73,18 +90,18 @@ private struct SingleContent: View {
                 if status.isMatured {
                     Image(systemName: "checkmark")
                 } else {
-                    Text(percent).font(.caption.bold()).monospacedDigit().minimumScaleFactor(0.55)
+                    Text(percent).font(.caption.bold()).monospacedDigit().minimumScaleFactor(0.5)
                 }
             }
             .gaugeStyle(.accessoryCircular)
             .accessibilityLabel(Text(record.name))
-            .accessibilityValue(Text(status.isMatured ? "만기" : percent))
+            .accessibilityValue(Text(circularAccessibilityValue))
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 3) {
-                HStack {
+                HStack(spacing: 4) {
                     Text(record.name).font(.caption.bold()).lineLimit(1)
                     Spacer(minLength: 2)
-                    Text(day).font(.caption2).monospacedDigit().fixedSize()
+                    Text(rectangularTrailing).font(.caption2).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
                 }
                 WidgetMoney(amount: status.displayAmount, style: .headline)
                 WidgetProgressBar(progress: status.progress)
@@ -101,18 +118,8 @@ private struct SingleContent: View {
             VStack(alignment: .leading, spacing: 8) {
                 summary
                 Spacer(minLength: 0)
-                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 7) {
-                    GridRow {
-                        metric("만기 금액", Format.won(item.finalAmount))
-                        metric("월 납입", Format.compactWon(item.monthlyAmount))
-                    }
-                    Divider().gridCellUnsizedAxes(.horizontal)
-                    GridRow {
-                        metric("연 이율", Format.rate(item.interestRate))
-                        metric("예상 세후 이자", Format.won(status.expectedInterest))
-                    }
-                }
-                .padding(10).background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
+                largeMetrics
+                    .padding(10).background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
                 Spacer(minLength: 0)
                 schedule
             }
@@ -126,38 +133,112 @@ private struct SingleContent: View {
             HStack(spacing: 4) {
                 Text(record.name).font(.subheadline.weight(.semibold)).lineLimit(1)
                 Spacer(minLength: 0)
-                WidgetDayBadge(text: day)
+                WidgetDayBadge(text: badge)
             }
             if family != .systemLarge { Spacer(minLength: 2) }
-            Text(amountLabel).font(.caption2).foregroundStyle(.secondary)
+            Text(amountLabel).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             WidgetMoney(amount: status.displayAmount, style: family == .systemLarge ? .largeTitle : .title2)
             WidgetProgressBar(progress: status.progress).padding(.vertical, 2)
-            Text("\(percent) · \(status.paidCount)/\(status.totalCount)회")
-                .font(.caption2.weight(.semibold)).monospacedDigit().lineLimit(1)
-                .accessibilityLabel("진행률 \(percent), \(status.totalCount)회 중 \(status.paidCount)회 납입")
+            Text("\(percent) · \(record.progressFooterDetail)")
+                .font(.caption2.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                .accessibilityLabel("진행률 \(percent), \(record.progressFooterDetail)")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var largeMetrics: some View {
+        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 7) {
+            if item.type == .deposit {
+                let maturityAmount = item.finalAmount > 0 ? item.finalAmount : item.currentAmount
+                GridRow {
+                    metric("만기 금액", Format.won(maturityAmount))
+                    metric("남은 기간", remainingPeriodText)
+                }
+                Divider().gridCellUnsizedAxes(.horizontal)
+                GridRow {
+                    metric("연 이율", Format.rate(item.interestRate))
+                    metric("예상 세후 이자", Format.won(status.expectedInterest))
+                }
+            } else if item.isOpenEnded {
+                GridRow {
+                    metric("목표 금액", item.finalAmount > 0 ? Format.won(item.finalAmount) : "미설정")
+                    metric("월 납입", item.monthlyAmount > 0 ? Format.compactWon(item.monthlyAmount) : "자유 납입")
+                }
+                Divider().gridCellUnsizedAxes(.horizontal)
+                GridRow {
+                    metric("납입 회차", "\(status.paidCount)회")
+                    metric("연 이율", Format.rate(item.interestRate))
+                }
+            } else if item.type == .free && item.freeDepositMode == .direct {
+                GridRow {
+                    metric("목표 금액", item.finalAmount > 0 ? Format.won(item.finalAmount) : "미설정")
+                    metric("남은 기간", remainingPeriodText)
+                }
+                Divider().gridCellUnsizedAxes(.horizontal)
+                GridRow {
+                    metric("연 이율", Format.rate(item.interestRate))
+                    metric("예상 세후 이자", item.finalAmount > 0 ? Format.won(status.expectedInterest) : "미설정")
+                }
+            } else {
+                GridRow {
+                    metric("만기 금액", Format.won(item.finalAmount))
+                    metric("월 납입", Format.compactWon(item.monthlyAmount))
+                }
+                Divider().gridCellUnsizedAxes(.horizontal)
+                GridRow {
+                    metric("연 이율", Format.rate(item.interestRate))
+                    metric("예상 세후 이자", Format.won(status.expectedInterest))
+                }
+            }
+        }
     }
 
     private var details: some View {
         ViewThatFits(in: .vertical) {
             VStack(spacing: 5) {
                 detailRows
-                detail("예상 이자", Format.won(status.expectedInterest))
+                if item.type == .youth && item.monthlyBenefit > 0 {
+                    detail("정부 기여", "월 \(Format.compactWon(item.monthlyBenefit))")
+                }
+                if !item.isOpenEnded && (item.type == .regular || item.type == .deposit || item.finalAmount > 0) {
+                    detail("예상 이자", Format.won(status.expectedInterest))
+                }
             }
             VStack(spacing: 3) { detailRows }
         }
     }
 
     @ViewBuilder private var detailRows: some View {
-        detail("만기 금액", Format.won(item.finalAmount))
-        detail("월 납입", Format.compactWon(item.monthlyAmount))
-        detail("연 이율", Format.rate(item.interestRate))
-        if let next = status.nextDepositDate {
-            detail("다음 납입", Format.shortDate(next))
-        } else {
+        if item.type == .deposit {
+            let maturityAmount = item.finalAmount > 0 ? item.finalAmount : item.currentAmount
+            detail("만기 금액", Format.won(maturityAmount))
+            detail("남은 기간", remainingPeriodText)
+            detail("연 이율", Format.rate(item.interestRate))
             detail("만기일", Format.fullDate(item.maturityDate))
+        } else if item.isOpenEnded {
+            detail("목표 금액", item.finalAmount > 0 ? Format.won(item.finalAmount) : "미설정")
+            detail("월 납입", item.monthlyAmount > 0 ? Format.compactWon(item.monthlyAmount) : "자유 납입")
+            detail("납입 회차", "\(status.paidCount)회")
+            if let next = status.nextDepositDate {
+                detail("다음 납입", Format.shortDate(next))
+            } else {
+                detail("가입일", Format.fullDate(item.startDate))
+            }
+        } else if item.type == .free && item.freeDepositMode == .direct {
+            detail("목표 금액", item.finalAmount > 0 ? Format.won(item.finalAmount) : "미설정")
+            detail("남은 기간", remainingPeriodText)
+            detail("연 이율", Format.rate(item.interestRate))
+            detail("만기일", Format.fullDate(item.maturityDate))
+        } else {
+            detail("만기 금액", Format.won(item.finalAmount))
+            detail("월 납입", Format.compactWon(item.monthlyAmount))
+            detail("연 이율", Format.rate(item.interestRate))
+            if let next = status.nextDepositDate {
+                detail("다음 납입", Format.shortDate(next))
+            } else {
+                detail("만기일", Format.fullDate(item.maturityDate))
+            }
         }
     }
 
@@ -181,10 +262,44 @@ private struct SingleContent: View {
     }
 
     @ViewBuilder private var schedule: some View {
-        if status.nextDepositDate != nil {
+        if item.type == .deposit {
+            HStack {
+                if status.isMatured {
+                    Label("만기 달성", systemImage: "checkmark.seal")
+                        .foregroundStyle(CupertinoPalette.green).widgetAccentable()
+                } else {
+                    Label("남은 기간 \(Format.remainingPeriod(record.today, item.maturityDate))", systemImage: "clock")
+                        .foregroundStyle(CupertinoPalette.green).widgetAccentable()
+                }
+                Spacer(minLength: 4)
+                Text("만기일 \(Format.fullDate(item.maturityDate))").monospacedDigit()
+            }
+            .font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.75).padding(10)
+            .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
+            .accessibilityElement(children: .combine)
+        } else if item.type == .free && item.freeDepositMode == .direct {
+            HStack {
+                Label(status.isMatured ? "만기 달성" : "직접 입력 · 자유 납입", systemImage: status.isMatured ? "checkmark.seal" : "pencil.line")
+                    .foregroundStyle(CupertinoPalette.green).widgetAccentable()
+                Spacer(minLength: 4)
+                Text("만기일 \(Format.fullDate(item.maturityDate))").monospacedDigit()
+            }
+            .font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.75).padding(10)
+            .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
+            .accessibilityElement(children: .combine)
+        } else if status.nextDepositDate != nil {
             let dates = record.upcomingDeposits
             VStack(alignment: .leading, spacing: 5) {
-                Label("다가오는 납입", systemImage: "calendar").font(.caption.bold())
+                HStack(spacing: 6) {
+                    Label("다가오는 납입", systemImage: "calendar").font(.caption.bold())
+                    Spacer(minLength: 4)
+                    if item.type == .youth && item.monthlyBenefit > 0 {
+                        Text("정부 기여 월 \(Format.compactWon(item.monthlyBenefit))")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1).minimumScaleFactor(0.75)
+                    }
+                }
                 HStack(spacing: 8) {
                     ForEach(dates.indices, id: \.self) { index in
                         VStack(spacing: 1) {
@@ -197,6 +312,16 @@ private struct SingleContent: View {
                     }
                 }
             }
+        } else if item.isOpenEnded {
+            HStack {
+                Label("만기 없음 · 자유 납입", systemImage: "infinity")
+                    .foregroundStyle(CupertinoPalette.green).widgetAccentable()
+                Spacer(minLength: 4)
+                Text("가입일 \(Format.fullDate(item.startDate))").monospacedDigit()
+            }
+            .font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.75).padding(10)
+            .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
+            .accessibilityElement(children: .combine)
         } else {
             HStack {
                 Label(status.isMatured ? "만기 달성" : "납입 완료", systemImage: "checkmark.seal")

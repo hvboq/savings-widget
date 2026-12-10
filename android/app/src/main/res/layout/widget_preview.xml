@@ -9,7 +9,7 @@
     android:background="@drawable/widget_preview_background"
     android:orientation="vertical"
     android:padding="14dp"
-    tools:ignore="HardcodedText">
+    tools:ignore="HardcodedText,SpUsage">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -20,10 +20,11 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:ellipsize="end"
             android:maxLines="1"
             android:text="내 적금"
             android:textColor="@color/widget_preview_text"
-            android:textSize="12sp"
+            android:textSize="12dp"
             android:textStyle="bold" />
 
         <TextView
@@ -33,7 +34,7 @@
             android:paddingVertical="2dp"
             android:text="D-37"
             android:textColor="@color/widget_preview_badge_text"
-            android:textSize="11sp"
+            android:textSize="11dp"
             android:textStyle="bold">
             <aapt:attr name="android:background">
                 <shape>
@@ -51,15 +52,20 @@
         android:gravity="bottom"
         android:text="현재 금액"
         android:textColor="@color/widget_preview_secondary"
-        android:textSize="11sp" />
+        android:textSize="11dp" />
 
     <TextView
-        android:layout_width="wrap_content"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:autoSizeMaxTextSize="20dp"
+        android:autoSizeMinTextSize="12dp"
+        android:autoSizeStepGranularity="1dp"
+        android:autoSizeTextType="uniform"
+        android:ellipsize="end"
         android:maxLines="1"
         android:text="11,000,000원"
         android:textColor="@color/widget_preview_text"
-        android:textSize="22sp"
+        android:textSize="20dp"
         android:textStyle="bold" />
 
     <ProgressBar
@@ -100,7 +106,7 @@
             android:layout_height="wrap_content"
             android:text="89%"
             android:textColor="@color/widget_preview_primary"
-            android:textSize="11sp"
+            android:textSize="11dp"
             android:textStyle="bold" />
 
         <TextView
@@ -108,6 +114,6 @@
             android:layout_height="wrap_content"
             android:text="\u0020· 11/12회"
             android:textColor="@color/widget_preview_secondary"
-            android:textSize="11sp" />
+            android:textSize="11dp" />
     </LinearLayout>
 </LinearLayout>

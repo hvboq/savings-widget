@@ -2,10 +2,15 @@ package com.hvboq.savingswidget.ui
 
 import android.content.Intent
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.delete
 import androidx.compose.foundation.text.input.insert
 import androidx.compose.ui.text.TextRange
+import com.hvboq.savingswidget.model.FreeDepositMode
 import com.hvboq.savingswidget.model.Savings
 import com.hvboq.savingswidget.model.SavingsCalculator
+import com.hvboq.savingswidget.model.SavingsStatus
+import com.hvboq.savingswidget.model.SavingsType
+import com.hvboq.savingswidget.model.TaxType
 import com.hvboq.savingswidget.shouldHandleDeepLinkIntent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -195,6 +200,18 @@ class SavingsUiTest {
         }
     }
 
+    @Test fun deepLinkParserRejectsOversizedAndControlCharacterUris() {
+        assertEquals(
+            SavingsDeepLink.Edit("a".repeat(MAX_SAVINGS_ID_LENGTH)),
+            parseSavingsDeepLink("savingswidget://savings/" + "a".repeat(MAX_SAVINGS_ID_LENGTH)),
+        )
+        assertNull(parseSavingsDeepLink("savingswidget://savings/" + "a".repeat(MAX_SAVINGS_ID_LENGTH + 1)))
+        assertNull(parseSavingsDeepLink("savingswidget://savings/" + "a".repeat(MAX_DEEP_LINK_URI_LENGTH)))
+        listOf("id%0A1", "id%001", "id%7F1").forEach { raw ->
+            assertNull("Expected null for '$raw'", parseSavingsDeepLink("savingswidget://savings/$raw"))
+        }
+    }
+
     @Test fun deepLinkResolutionDefersWhileLoadingAndIgnoresMissingId() {
         assertEquals(DeepLinkResolution.OpenAdd, resolveDeepLink(SavingsDeepLink.Add, null))
         assertEquals(DeepLinkResolution.OpenPortfolio, resolveDeepLink(SavingsDeepLink.Portfolio, null))
@@ -226,6 +243,8 @@ class SavingsUiTest {
         assertEquals("3.5", initialRateInput(3.5))
         assertEquals("3.25", initialRateInput(3.25))
         assertEquals("3.125", initialRateInput(3.125))
+        assertEquals("", initialRateInput(0.0004))
+        assertEquals("0.001", initialRateInput(0.0005))
     }
 
     @Test fun editArithmeticPreventsOverflowAndFallbacksBlankDeleteName() {
@@ -393,5 +412,326 @@ class SavingsUiTest {
             with(amountInput) { transformInput() }
         }
         assertEquals("1234567890123", state.text.toString())
+    }
+
+    @Test fun rateInputRejectsNonAsciiDigitsAndAllowsBackspaceFromOversizedValue() {
+        val state = TextFieldState()
+        state.edit {
+            append("3,125")
+            with(rateInput) { transformInput() }
+        }
+        assertEquals("3.125", state.text.toString())
+
+        state.edit {
+            replace(0, length, "١٢.٣")
+            with(rateInput) { transformInput() }
+        }
+        assertEquals("3.125", state.text.toString())
+
+        val oversized = TextFieldState(initialText = "12345")
+        oversized.edit {
+            append("9")
+            with(rateInput) { transformInput() }
+        }
+        assertEquals("12345", oversized.text.toString())
+        oversized.edit {
+            delete(4, 5)
+            with(rateInput) { transformInput() }
+        }
+        assertEquals("1234", oversized.text.toString())
+
+        val negSmall = TextFieldState("-100")
+        negSmall.edit {
+            with(groupedAmount) { transformOutput() }
+            assertEquals("-100", asCharSequence().toString())
+            revertAllChanges()
+        }
+        val negGrouped = TextFieldState("-1234")
+        negGrouped.edit {
+            with(groupedAmount) { transformOutput() }
+            assertEquals("-1,234", asCharSequence().toString())
+            revertAllChanges()
+        }
+    }
+
+    @Test fun deepLinkParserEnforcesUtf8ByteLimitForMultibyteIds() {
+        val maxMultibyte = "가".repeat(42) // 126 UTF-8 bytes
+        val overMultibyte = "가".repeat(43) // 129 UTF-8 bytes (43 UTF-16 chars)
+        assertEquals(SavingsDeepLink.Edit(maxMultibyte), parseSavingsDeepLink("savingswidget://savings/$maxMultibyte"))
+        assertNull(parseSavingsDeepLink("savingswidget://savings/$overMultibyte"))
+    }
+
+    @Test fun maturitySoonSortHandlesExtremeNegativeDaysWithoutOverflow() {
+        val recentMatured = SavingsEntry(
+            savings.copy(id = "recent", name = "최근만기"),
+            SavingsStatus(
+                estimatedPrincipal = 300L,
+                displayAmount = 330L,
+                progress = 1.0,
+                paidCount = 3,
+                totalCount = 3,
+                daysToMaturity = 0L,
+                nextDepositDate = null,
+                isMatured = true,
+                expectedInterest = 30L,
+            ),
+        )
+        val extremeMatured = SavingsEntry(
+            savings.copy(id = "min-days", name = "극단만기"),
+            recentMatured.status.copy(daysToMaturity = Long.MIN_VALUE),
+        )
+        val sorted = SavingsSort.MaturitySoon.sort(listOf(extremeMatured, recentMatured))
+        assertEquals(listOf("recent", "min-days"), sorted.map { it.savings.id })
+    }
+
+    @Test fun safeRebasedPrincipalHandlesDepositAccrualAndRejectsLongOverflow() {
+        val base = savings.copy(
+            startDate = LocalDate.of(2026, 1, 31),
+            maturityDate = LocalDate.of(2027, 1, 31),
+            currentAmount = 100_000L,
+            currentAmountDate = LocalDate.of(2026, 1, 31),
+            monthlyAmount = 100_000L,
+        )
+        assertEquals(200_000L, safeRebasedPrincipal(base, LocalDate.of(2026, 1, 31), LocalDate.of(2026, 2, 28)))
+        assertEquals(
+            Long.MAX_VALUE - 100L,
+            safeRebasedPrincipal(
+                base.copy(currentAmount = Long.MAX_VALUE - 500L, monthlyAmount = 400L),
+                LocalDate.of(2026, 1, 31),
+                LocalDate.of(2026, 2, 28),
+            ),
+        )
+        assertNull(
+            safeRebasedPrincipal(
+                base.copy(currentAmount = Long.MAX_VALUE - 100L, monthlyAmount = 200L),
+                LocalDate.of(2026, 1, 31),
+                LocalDate.of(2026, 2, 28),
+            ),
+        )
+        assertNull(safeRebasedPrincipal(base.copy(currentAmount = -1L), LocalDate.of(2026, 1, 31), LocalDate.of(2026, 2, 28)))
+        assertNull(
+            safeRebasedPrincipal(
+                base.copy(maturityDate = base.startDate),
+                LocalDate.of(2026, 1, 31),
+                LocalDate.of(2026, 2, 28),
+            ),
+        )
+    }
+
+    @Test fun safeExpectedInterestClampsOverflowAndNegativeDifferences() {
+        assertEquals(Long.MAX_VALUE, safeExpectedInterest(1L, Long.MIN_VALUE))
+        assertEquals(Long.MAX_VALUE, safeExpectedInterest(Long.MAX_VALUE, Long.MIN_VALUE))
+        assertEquals(Long.MAX_VALUE, safeExpectedInterest(0L, Long.MIN_VALUE))
+        assertEquals(0L, safeExpectedInterest(100L, 100L))
+        assertEquals(0L, safeExpectedInterest(50L, 100L))
+        assertEquals(0L, safeExpectedInterest(-5L, -1L))
+        assertEquals(300_000L, safeExpectedInterest(12_300_000L, 12_000_000L))
+        assertEquals(Long.MAX_VALUE - 1L, safeExpectedInterest(Long.MAX_VALUE, 1L))
+    }
+
+    @Test fun deepLinkPreservesNonBmpUnicodeAndRejectsNewlineRate() {
+        assertEquals(SavingsDeepLink.Edit("💰-1"), parseSavingsDeepLink("savingswidget://savings/💰-1"))
+        assertEquals(
+            SavingsDeepLink.Edit("💰 적금/1"),
+            parseSavingsDeepLink("savingswidget://savings/💰%20적금%2F1"),
+        )
+        assertNull(parseSavingsDeepLink("savingswidget://savings/💰%2"))
+        assertNull(parseSavingsDeepLink("savingswidget://savings/\uD83D"))
+        assertFalse(isAllowedRateEdit("4.5", "4.5\n"))
+        assertFalse(isAllowedRateEdit("", "4.5\n"))
+        assertTrue(isAllowedRateEdit("4", "4.5"))
+    }
+
+    @Test fun canSave_andNormalizedForSave_followFiveTypesAndTaxSkipRules() {
+        // 정기적금: 과세 스킵 시 월 납입액으로 자동 원금 채움 허용 (한도 초과 시 차단)
+        val regularSkip = savings.copy(finalAmount = 0L, monthlyAmount = 100_000L, taxType = TaxType.SKIPPED)
+        assertTrue(regularSkip.canSave())
+        assertEquals(300_000L, regularSkip.normalizedForSave().finalAmount)
+        assertFalse(regularSkip.copy(monthlyAmount = 0L).canSave())
+        assertFalse(regularSkip.copy(monthlyAmount = MAX_INPUT_AMOUNT).canSave())
+
+        // 청년·정책적금: 과세 스킵 시 월 납입액 + 정부기여금 합산
+        val youthSkip = savings.copy(
+            type = SavingsType.YOUTH_POLICY,
+            taxType = TaxType.SKIPPED,
+            monthlyAmount = 500_000L,
+            monthlyBenefit = 30_000L,
+            finalAmount = 0L,
+        )
+        assertTrue(youthSkip.canSave())
+        assertEquals(1_590_000L, youthSkip.normalizedForSave().finalAmount)
+
+        // 정기예금: 원금 또는 만기 금액 중 하나만 있어도 저장 가능, 저장 시 월 납입액/기여금 0, 만기 금액 미입력 시 원금으로 채움
+        val depositOnlyPrincipal = savings.copy(
+            type = SavingsType.FIXED_DEPOSIT,
+            currentAmount = 10_000_000L,
+            monthlyAmount = 500_000L,
+            monthlyBenefit = 10_000L,
+            finalAmount = 0L,
+        )
+        assertTrue(depositOnlyPrincipal.canSave())
+        val normalizedDeposit = depositOnlyPrincipal.normalizedForSave()
+        assertEquals(0L, normalizedDeposit.monthlyAmount)
+        assertEquals(0L, normalizedDeposit.monthlyBenefit)
+        assertEquals(10_000_000L, normalizedDeposit.finalAmount)
+        assertFalse(depositOnlyPrincipal.copy(currentAmount = 0L, finalAmount = 0L).canSave())
+
+        // 자유적금: 만기 금액 0 스킵 허용, 직접 입력 모드 시 월 납입액 0 정규화
+        val freeDirect = savings.copy(
+            type = SavingsType.FREE_INSTALLMENT,
+            freeDepositMode = FreeDepositMode.DIRECT,
+            monthlyAmount = 200_000L,
+            finalAmount = 0L,
+        )
+        assertTrue(freeDirect.canSave())
+        assertEquals(0L, freeDirect.normalizedForSave().monthlyAmount)
+
+        // 주택청약 무기한: 시작일==만기일이어도 저장 허용, 목표·월 납입 0 허용
+        val openHousing = savings.copy(
+            type = SavingsType.HOUSING_SUBSCRIPTION,
+            hasMaturity = false,
+            maturityDate = start,
+            monthlyAmount = 0L,
+            finalAmount = 0L,
+        )
+        assertTrue(openHousing.canSave())
+    }
+
+    @Test fun presets_applyExpectedTemplatesAndPreserveExistingDepositPrincipal() {
+        val blank = Savings(
+            id = "preset-test",
+            name = "",
+            startDate = LocalDate.of(2026, 1, 10),
+            maturityDate = LocalDate.of(2027, 1, 10),
+            currentAmount = 0L,
+            currentAmountDate = LocalDate.of(2026, 1, 10),
+            monthlyAmount = 0L,
+            finalAmount = 0L,
+            interestRate = 0.0,
+        )
+        val youthFuture = SavingsPreset.YOUTH_FUTURE.applyTo(blank)
+        assertEquals(SavingsType.YOUTH_POLICY, youthFuture.type)
+        assertEquals(LocalDate.of(2029, 1, 10), youthFuture.maturityDate)
+        assertEquals(500_000L, youthFuture.monthlyAmount)
+        assertEquals(30_000L, youthFuture.monthlyBenefit)
+        assertEquals(TaxType.TAX_EXEMPT, youthFuture.taxType)
+
+        val housing = SavingsPreset.HOUSING.applyTo(blank)
+        assertEquals("주택청약종합저축", housing.name)
+        assertTrue(housing.isOpenEnded)
+        assertEquals(100_000L, housing.monthlyAmount)
+        assertEquals(6_000_000L, housing.finalAmount)
+        assertEquals(TaxType.SKIPPED, housing.taxType)
+
+        val depositBlank = SavingsPreset.FIXED_DEPOSIT_1Y.applyTo(blank)
+        assertEquals(SavingsType.FIXED_DEPOSIT, depositBlank.type)
+        assertEquals(10_000_000L, depositBlank.currentAmount)
+        assertEquals(10_296_100L, depositBlank.finalAmount)
+        assertEquals(3.5, depositBlank.interestRate, 0.0)
+
+        val depositWithExisting = SavingsPreset.FIXED_DEPOSIT_1Y.applyTo(blank.copy(currentAmount = 20_000_000L))
+        assertEquals(20_000_000L, depositWithExisting.currentAmount)
+    }
+
+    @Test fun freeDepositMode_andOpenEndedHousing_controlRebaseAndUpcomingDeposits() {
+        val baseDate = LocalDate.of(2026, 1, 10)
+        val laterDate = LocalDate.of(2026, 4, 10)
+
+        val directFree = savings.copy(
+            startDate = baseDate,
+            maturityDate = LocalDate.of(2027, 1, 10),
+            currentAmount = 500_000L,
+            currentAmountDate = baseDate,
+            monthlyAmount = 200_000L,
+            type = SavingsType.FREE_INSTALLMENT,
+            freeDepositMode = FreeDepositMode.DIRECT,
+        )
+        assertEquals(500_000L, safeRebasedPrincipal(directFree, baseDate, laterDate))
+        assertTrue(upcomingDeposits(directFree, baseDate).isEmpty())
+
+        val scheduledFree = directFree.copy(freeDepositMode = FreeDepositMode.SCHEDULED)
+        assertEquals(1_100_000L, safeRebasedPrincipal(scheduledFree, baseDate, laterDate))
+        assertEquals(
+            listOf(LocalDate.of(2026, 2, 10), LocalDate.of(2026, 3, 10), LocalDate.of(2026, 4, 10)),
+            upcomingDeposits(scheduledFree, baseDate),
+        )
+
+        val openHousing = directFree.copy(
+            type = SavingsType.HOUSING_SUBSCRIPTION,
+            hasMaturity = false,
+            monthlyAmount = 100_000L,
+        )
+        assertEquals(800_000L, safeRebasedPrincipal(openHousing, baseDate, laterDate))
+        assertEquals(
+            listOf(LocalDate.of(2026, 5, 10), LocalDate.of(2026, 6, 10), LocalDate.of(2026, 7, 10)),
+            upcomingDeposits(openHousing, laterDate),
+        )
+        assertTrue(upcomingDeposits(openHousing.copy(monthlyAmount = 0L), laterDate).isEmpty())
+    }
+
+    @Test fun milestones_coverFixedDepositDirectFreeAndOpenEndedHousing() {
+        val dStart = LocalDate.of(2026, 1, 10)
+        val dEnd = LocalDate.of(2027, 1, 10)
+        val dMid = LocalDate.of(2026, 7, 15) // > 50% elapsed
+
+        val deposit = savings.copy(
+            startDate = dStart,
+            maturityDate = dEnd,
+            currentAmount = 10_000_000L,
+            currentAmountDate = dStart,
+            monthlyAmount = 0L,
+            finalAmount = 10_296_100L,
+            type = SavingsType.FIXED_DEPOSIT,
+        )
+        val depositMilestones = buildMilestones(deposit, SavingsCalculator.status(deposit, dMid), dMid)
+        assertEquals(listOf(true, true, false, false), depositMilestones.map { it.reached })
+        assertEquals(dEnd, depositMilestones.last().targetDate)
+
+        val directFreeWithGoal = deposit.copy(
+            type = SavingsType.FREE_INSTALLMENT,
+            freeDepositMode = FreeDepositMode.DIRECT,
+            currentAmount = 3_000_000L,
+            finalAmount = 5_000_000L,
+        )
+        val freeMilestones = buildMilestones(
+            directFreeWithGoal,
+            SavingsCalculator.status(directFreeWithGoal, dMid),
+            dMid,
+        )
+        assertEquals(listOf(true, true, false, false), freeMilestones.map { it.reached })
+
+        val openNoGoal = deposit.copy(
+            type = SavingsType.HOUSING_SUBSCRIPTION,
+            hasMaturity = false,
+            monthlyAmount = 100_000L,
+            finalAmount = 0L,
+        )
+        assertTrue(buildMilestones(openNoGoal, SavingsCalculator.status(openNoGoal, dStart), dStart).isEmpty())
+
+        val openWithGoal = openNoGoal.copy(currentAmount = 100_000L, finalAmount = 1_000_000L)
+        val openMilestones = buildMilestones(openWithGoal, SavingsCalculator.status(openWithGoal, dStart), dStart)
+        assertEquals(listOf(25, 50, 75, 100), openMilestones.map { it.percent })
+        assertEquals("목표", openMilestones.last().label)
+        assertEquals(LocalDate.of(2026, 10, 10), openMilestones.last().targetDate)
+    }
+
+    @Test fun portfolioSortingAndNearestMaturity_handleOpenEndedHousing() {
+        val activeShort = savings.copy(id = "short", maturityDate = today.plusDays(10))
+        val openHousing = savings.copy(
+            id = "open",
+            type = SavingsType.HOUSING_SUBSCRIPTION,
+            hasMaturity = false,
+            maturityDate = today.plusDays(1), // 무기한이므로 만기 정렬·가까운 만기에서 제외
+            monthlyAmount = 100_000L,
+        )
+        val matured = savings.copy(id = "done", maturityDate = today.minusDays(5))
+        val portfolio = SavingsPortfolio(listOf(matured, openHousing, activeShort), today)
+
+        assertEquals(10L, portfolio.nearestMaturity)
+        assertEquals(
+            listOf("short", "open", "done"),
+            portfolio.visibleEntries(SavingsFilter.All, SavingsSort.MaturitySoon).map { it.savings.id },
+        )
+        assertNull(SavingsPortfolio(listOf(openHousing), today).nearestMaturity)
     }
 }

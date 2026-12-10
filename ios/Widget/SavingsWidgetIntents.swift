@@ -6,11 +6,16 @@ struct SavingsAppEntity: AppEntity {
 
     let id: String
     let name: String
-    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)") }
+    let typeTitle: String
+    var displayRepresentation: DisplayRepresentation {
+        DisplayRepresentation(title: "\(name)", subtitle: "\(typeTitle)")
+    }
 
     init(_ savings: Savings) {
         id = savings.id
-        name = savings.name.isEmpty ? "내 적금" : savings.name
+        let trimmed = savings.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        name = trimmed.isEmpty ? "내 적금" : trimmed
+        typeTitle = savings.type.shortTitle
     }
 }
 

@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct SavingsListView: View {
-    @ObservedObject var store: SavingsStore
+    var store: SavingsStore
     @Environment(\.scenePhase) private var scenePhase
     @State private var today = CalendarDate.today
     @State private var filter = SavingsFilter.all
@@ -10,6 +10,7 @@ struct SavingsListView: View {
     @State private var deletion: Savings?
     @State private var saves = 0
     @State private var deletes = 0
+    @State private var pendingDeepLinkTask: Task<Void, Never>?
 
     enum DeepLinkEffect: Equatable {
         case ignored
@@ -24,7 +25,8 @@ struct SavingsListView: View {
     }
 
     static func deletionDisplayName(for item: Savings) -> String {
-        item.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "적금" : item.name
+        let trimmed = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "적금" : trimmed
     }
 
     static func resolveDeepLink(_ url: URL, items: [Savings]) -> DeepLinkEffect {
@@ -115,7 +117,7 @@ struct SavingsListView: View {
                     }
                     ForEach(filtered) { record in
                         Section {
-                            Button { editor = record.savings } label: { SavingsRow(record: record) }
+                            Button { editor = record.savings } label: { SavingsRow(record: record, today: today) }
                                 .buttonStyle(.plain)
                                 .accessibilityHint("두 번 탭하여 적금 수정")
                                 .listRowInsets(EdgeInsets(top: 16, leading: 18, bottom: 16, trailing: 18))
@@ -123,6 +125,14 @@ struct SavingsListView: View {
                                 .swipeActions {
                                     Button(role: .destructive) { deletion = record.savings } label: {
                                         Label("삭제", systemImage: "trash")
+                                    }
+                                }
+                                .contextMenu {
+                                    Button { editor = record.savings } label: {
+                                        Label("적금 수정", systemImage: "pencil")
+                                    }
+                                    Button(role: .destructive) { deletion = record.savings } label: {
+                                        Label("적금 삭제", systemImage: "trash")
                                     }
                                 }
                         }
@@ -141,6 +151,8 @@ struct SavingsListView: View {
             .listSectionSpacing(14)
             .scrollContentBackground(.hidden)
             .background(CupertinoPalette.grouped)
+            .animation(.snappy(duration: 0.24), value: filter)
+            .animation(.snappy(duration: 0.24), value: sortOrder)
             .navigationTitle("내 적금")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
@@ -166,8 +178,12 @@ struct SavingsListView: View {
             .sheet(item: $editor) { item in
                 SavingsEditView(item: item, existing: store.items.contains { $0.id == item.id }, today: today,
                                 onSave: { saved in
+                                    let refreshedToday = max(CalendarDate.today, saved.currentAmountDate)
+                                    today = refreshedToday
                                     store.upsert(saved)
-                                    if filter != .all { filter = saved.maturityDate <= today ? .matured : .active }
+                                    if filter != .all {
+                                        filter = SavingsCalculator.status(saved, refreshedToday).isMatured ? .matured : .active
+                                    }
                                     saves += 1
                                     editor = nil
                                 }, onDelete: {
@@ -184,8 +200,31 @@ struct SavingsListView: View {
             } message: { Text("‘\(Self.deletionDisplayName(for: $0))’의 적금 기록이 삭제돼요.") }
         }
         .onOpenURL { url in
-            today = .today
-            Self.applyDeepLink(url, items: store.items, today: today, editor: &editor, deletion: &deletion)
+            let currentToday = CalendarDate.today
+            today = currentToday
+            let hadDeletion = deletion != nil
+            var nextEditor = editor
+            var nextDeletion = deletion
+            guard Self.applyDeepLink(
+                url,
+                items: store.items,
+                today: currentToday,
+                editor: &nextEditor,
+                deletion: &nextDeletion
+            ) else { return }
+            pendingDeepLinkTask?.cancel()
+            pendingDeepLinkTask = nil
+            if hadDeletion, let targetEditor = nextEditor {
+                deletion = nil
+                pendingDeepLinkTask = Task { @MainActor in
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    editor = targetEditor
+                }
+            } else {
+                deletion = nextDeletion
+                editor = nextEditor
+            }
         }
         .onChange(of: scenePhase) { _, phase in if phase == .active { today = .today } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in today = .today }
@@ -227,45 +266,98 @@ struct SavingsListView: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 34)
         .frame(maxWidth: .infinity)
-        .background(CupertinoPalette.surface, in: .rect(cornerRadius: 22))
+        .background(CupertinoPalette.surface, in: .rect(cornerRadius: 22, style: .continuous))
     }
 }
 
 private struct SavingsRow: View {
     let record: SavingsSnapshot
+    let today: CalendarDate
 
     var body: some View {
         let s = record.savings
         let status = record.status
+        let widgetRecord = WidgetSavingsRecord(s, today: today)
+        let amountLabel: String = {
+            if status.isMatured && (s.type == .regular || s.finalAmount > 0) {
+                return "만기 금액"
+            }
+            switch s.type {
+            case .deposit: return "정기예금 · 예치 원금"
+            case .regular: return "현재 예상 금액"
+            case .free, .housing, .youth:
+                return "\(s.type.shortTitle) · \(s.usesAutoMonthlyAccrual ? "현재 예상 금액" : "현재 금액")"
+            }
+        }()
+        let targetText: String = {
+            if s.type == .deposit {
+                return s.finalAmount > 0 ? "만기 \(Format.compactWon(s.finalAmount))" : "원금 \(Format.compactWon(s.currentAmount))"
+            }
+            if s.finalAmount <= 0 && (s.isOpenEnded || s.type == .free) {
+                return "목표 미설정"
+            }
+            return "목표 \(Format.compactWon(s.finalAmount))"
+        }()
+        let metaText: String = {
+            if s.type == .deposit {
+                return s.taxType.isSkipped ? "연 \(Format.rate(s.interestRate))" : "연 \(Format.rate(s.interestRate)) · \(s.taxType.shortTitle)"
+            }
+            if s.type == .free && s.freeDepositMode == .direct {
+                return "자유 납입 · 연 \(Format.rate(s.interestRate))"
+            }
+            if s.isOpenEnded && s.monthlyAmount <= 0 {
+                return "자유 납입 · 연 \(Format.rate(s.interestRate))"
+            }
+            if s.type == .youth && s.monthlyBenefit > 0 {
+                return "월 \(Format.compactWon(s.monthlyAmount)) (+\(Format.compactWon(s.monthlyBenefit))) · 연 \(Format.rate(s.interestRate))"
+            }
+            return "월 \(Format.compactWon(s.monthlyAmount)) · 연 \(Format.rate(s.interestRate))"
+        }()
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(s.name).font(.headline)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                let title = s.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                Text(title.isEmpty ? "내 적금" : title).font(.headline).lineLimit(1)
                 Spacer(minLength: 4)
-                Text(Format.dDay(status.daysToMaturity))
+                Text(widgetRecord.badgeText)
                     .font(.caption.bold()).fixedSize()
                     .padding(.horizontal, 9).padding(.vertical, 4)
                     .foregroundStyle(CupertinoPalette.onGreenContainer)
                     .background(CupertinoPalette.greenContainer, in: .capsule)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
-            Text(status.isMatured ? "만기 금액" : "현재 예상 금액")
-                .font(.caption).foregroundStyle(CupertinoPalette.secondary)
+            Text(amountLabel)
+                .font(.caption).foregroundStyle(CupertinoPalette.secondary).lineLimit(1)
             Text(Format.won(status.displayAmount))
                 .font(.system(.title2, design: .rounded, weight: .bold))
+                .contentTransition(.numericText())
                 .lineLimit(1).minimumScaleFactor(0.6)
             ProgressView(value: SavingsWidgetSupport.clampedProgress(status.progress))
                 .accessibilityLabel("적금 진행률")
-            HStack(alignment: .firstTextBaseline) {
-                Text("\(Format.percent(status.progress)) · \(status.paidCount)/\(status.totalCount)회")
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("\(Format.percent(status.progress)) · \(widgetRecord.progressFooterDetail)")
+                    .lineLimit(1).minimumScaleFactor(0.75)
                 Spacer(minLength: 6)
-                Text("목표 \(Format.compactWon(s.finalAmount))")
+                Text(targetText)
+                    .lineLimit(1).minimumScaleFactor(0.75)
             }
             .font(.footnote.weight(.medium))
-            Text("월 \(Format.compactWon(s.monthlyAmount)) · 연 \(Format.rate(s.interestRate))")
-                .font(.footnote).foregroundStyle(CupertinoPalette.secondary)
-            if let next = status.nextDepositDate {
-                Label("다음 납입 \(Format.shortDate(next))", systemImage: "calendar")
-                    .font(.caption).foregroundStyle(CupertinoPalette.secondary)
+            Divider()
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(metaText)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+                Spacer(minLength: 4)
+                if let next = status.nextDepositDate {
+                    Text("다음 납입 \(Format.shortDate(next))").fixedSize()
+                } else if s.isOpenEnded {
+                    Text("만기 없음").fixedSize()
+                } else {
+                    Text("만기 \(Format.shortDate(s.maturityDate))").fixedSize()
+                }
             }
+            .font(.footnote).foregroundStyle(CupertinoPalette.secondary)
         }
         .monospacedDigit().foregroundStyle(CupertinoPalette.label)
         .frame(maxWidth: .infinity, alignment: .leading)

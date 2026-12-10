@@ -2,7 +2,7 @@ import SwiftUI
 
 @main
 struct SavingsWidgetApp: App {
-    @StateObject private var store = SavingsStore()
+    @State private var store = SavingsStore()
 
     var body: some Scene {
         WindowGroup {
