@@ -43,11 +43,53 @@ struct CalendarDate: Hashable, Comparable, Codable, Sendable {
 
     func days(until date: Self) -> Int { date.ordinal - ordinal }
 
+    func plusDays(_ days: Int) -> Self {
+        let z = ordinal + days
+        let era = (z >= 0 ? z : z - 146_096) / 146_097
+        let doe = z - era * 146_097
+        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+        let mp = (5 * doy + 2) / 153
+        let day = doy - (153 * mp + 2) / 5 + 1
+        let month = mp + (mp < 10 ? 3 : -9)
+        let year = yoe + era * 400 + (month <= 2 ? 1 : 0)
+        return Self(year, month, day)
+    }
+
     init(_ instant: Date, in timeZone: TimeZone) {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = timeZone
-        let parts = calendar.dateComponents([.year, .month, .day], from: instant)
-        self.init(parts.year!, parts.month!, parts.day!)
+        let epochSeconds = instant.timeIntervalSince1970
+        guard instant.timeIntervalSinceReferenceDate.isFinite, epochSeconds.isFinite else {
+            self.init(1970, 1, 1)
+            return
+        }
+        let localSeconds = epochSeconds + Double(timeZone.secondsFromGMT(for: instant))
+        guard localSeconds.isFinite else {
+            self.init(1970, 1, 1)
+            return
+        }
+        let dayDouble = floor(localSeconds / 86_400.0)
+        // ISO 연도 범위(±999,999,999년) 밖이거나 정수 변환 불가 시 안전하게 폴백한다.
+        guard dayDouble >= -365_242_500_000.0, dayDouble <= 365_242_500_000.0 else {
+            self.init(1970, 1, 1)
+            return
+        }
+        // proleptic Gregorian(ISO 8601) 역산: BCE·1582년 이전 날짜도 율리우스력 보정 없이 정확히 복원한다.
+        let z = Int(dayDouble) + 719_468
+        let era = (z >= 0 ? z : z - 146_096) / 146_097
+        let doe = z - era * 146_097
+        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+        let mp = (5 * doy + 2) / 153
+        let day = doy - (153 * mp + 2) / 5 + 1
+        let month = mp + (mp < 10 ? 3 : -9)
+        let year = yoe + era * 400 + (month <= 2 ? 1 : 0)
+        guard (-999_999_999...999_999_999).contains(year),
+              (1...12).contains(month),
+              (1...Self.monthLength(year, month)).contains(day) else {
+            self.init(1970, 1, 1)
+            return
+        }
+        self.init(year, month, day)
     }
 
     static var today: Self { Self(Date(), in: .current) }

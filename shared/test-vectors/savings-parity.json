@@ -307,6 +307,144 @@
         "expectedInterest": 2999999999999,
         "principalAtMaturity": 5000000000001
       }
+    },
+    {
+      "savings": {
+        "id": "deposit-active",
+        "name": "정기예금 진행중",
+        "startDate": "2026-01-10",
+        "maturityDate": "2027-01-10",
+        "currentAmount": 10000000,
+        "currentAmountDate": "2026-01-10",
+        "monthlyAmount": 0,
+        "finalAmount": 10296100,
+        "interestRate": 3.5,
+        "type": "deposit"
+      },
+      "today": "2026-07-10",
+      "expected": {
+        "estimatedPrincipal": 10000000,
+        "displayAmount": 10000000,
+        "progress": 0.4958904109589041,
+        "paidCount": 0,
+        "totalCount": 0,
+        "daysToMaturity": 184,
+        "nextDepositDate": null,
+        "isMatured": false,
+        "expectedInterest": 296100,
+        "principalAtMaturity": 10000000
+      }
+    },
+    {
+      "savings": {
+        "id": "deposit-matured",
+        "name": "정기예금 만기",
+        "startDate": "2026-01-10",
+        "maturityDate": "2027-01-10",
+        "currentAmount": 10000000,
+        "currentAmountDate": "2026-01-10",
+        "monthlyAmount": 0,
+        "finalAmount": 10296100,
+        "interestRate": 3.5,
+        "type": "deposit"
+      },
+      "today": "2027-01-10",
+      "expected": {
+        "estimatedPrincipal": 10000000,
+        "displayAmount": 10296100,
+        "progress": 1.0,
+        "paidCount": 0,
+        "totalCount": 0,
+        "daysToMaturity": 0,
+        "nextDepositDate": null,
+        "isMatured": true,
+        "expectedInterest": 296100,
+        "principalAtMaturity": 10000000
+      }
+    },
+    {
+      "savings": {
+        "id": "free-direct",
+        "name": "자유적금 직접입력",
+        "startDate": "2026-01-10",
+        "maturityDate": "2027-01-10",
+        "currentAmount": 1500000,
+        "currentAmountDate": "2026-06-01",
+        "monthlyAmount": 0,
+        "finalAmount": 5000000,
+        "interestRate": 3.5,
+        "type": "free",
+        "freeDepositMode": "direct"
+      },
+      "today": "2026-07-10",
+      "expected": {
+        "estimatedPrincipal": 1500000,
+        "displayAmount": 1500000,
+        "progress": 0.3,
+        "paidCount": 0,
+        "totalCount": 0,
+        "daysToMaturity": 184,
+        "nextDepositDate": null,
+        "isMatured": false,
+        "expectedInterest": 3500000,
+        "principalAtMaturity": 1500000
+      }
+    },
+    {
+      "savings": {
+        "id": "free-scheduled",
+        "name": "자유적금 정기방식",
+        "startDate": "2026-01-10",
+        "maturityDate": "2026-07-10",
+        "currentAmount": 300000,
+        "currentAmountDate": "2026-01-10",
+        "monthlyAmount": 300000,
+        "finalAmount": 2000000,
+        "interestRate": 3.5,
+        "type": "free",
+        "freeDepositMode": "scheduled"
+      },
+      "today": "2026-03-10",
+      "expected": {
+        "estimatedPrincipal": 900000,
+        "displayAmount": 900000,
+        "progress": 0.45,
+        "paidCount": 3,
+        "totalCount": 6,
+        "daysToMaturity": 122,
+        "nextDepositDate": "2026-04-10",
+        "isMatured": false,
+        "expectedInterest": 200000,
+        "principalAtMaturity": 1800000
+      }
+    },
+    {
+      "savings": {
+        "id": "housing-open",
+        "name": "주택청약 무기한",
+        "startDate": "2026-01-10",
+        "maturityDate": "2027-01-10",
+        "currentAmount": 100000,
+        "currentAmountDate": "2026-01-10",
+        "monthlyAmount": 100000,
+        "finalAmount": 0,
+        "interestRate": 2.8,
+        "type": "housing",
+        "hasMaturity": false
+      },
+      "today": "2026-04-10",
+      "expected": {
+        "estimatedPrincipal": 400000,
+        "displayAmount": 400000,
+        "progress": 0.0,
+        "paidCount": 4,
+        "totalCount": 4,
+        "daysToMaturity": 0,
+        "nextDepositDate": "2026-05-10",
+        "isMatured": false,
+        "expectedInterest": 0,
+        "principalAtMaturity": 400000
+      }
     }
   ],
   "estimateFinalAmount": [
@@ -340,6 +478,55 @@
       "depositCount": 12,
       "expected": 12292500,
       "taxRate": 0.0
+    },
+    {
+      "monthlyAmount": 1000000,
+      "annualRatePercent": 4.5,
+      "depositCount": 12,
+      "expected": 12264712,
+      "taxRate": 0.095
+    },
+    {
+      "monthlyAmount": 500000,
+      "annualRatePercent": 4.5,
+      "depositCount": 36,
+      "expected": 20328750,
+      "taxRate": 0.0,
+      "monthlyBenefit": 30000
+    }
+  ],
+  "estimateDepositFinalAmount": [
+    {
+      "principal": 10000000,
+      "annualRatePercent": 3.5,
+      "startDate": "2026-01-10",
+      "maturityDate": "2027-01-10",
+      "taxRate": 0.154,
+      "expected": 10296100
+    },
+    {
+      "principal": 10000000,
+      "annualRatePercent": 3.5,
+      "startDate": "2026-01-31",
+      "maturityDate": "2026-07-31",
+      "taxRate": 0.095,
+      "expected": 10158375
+    },
+    {
+      "principal": 10000000,
+      "annualRatePercent": 3.65,
+      "startDate": "2026-01-01",
+      "maturityDate": "2026-04-11",
+      "taxRate": 0.0,
+      "expected": 10100000
+    },
+    {
+      "principal": 10000000,
+      "annualRatePercent": 0.0,
+      "startDate": "2026-01-10",
+      "maturityDate": "2027-01-10",
+      "taxRate": 0.154,
+      "expected": 10000000
     }
   ],
   "format": {
@@ -453,6 +640,43 @@
       {
         "input": "0009-02-03",
         "expected": "0009.02.03"
+      }
+    ],
+    "remainingPeriod": [
+      {
+        "today": "2026-03-04",
+        "maturityDate": "2026-04-10",
+        "expected": "1개월 6일"
+      },
+      {
+        "today": "2026-01-31",
+        "maturityDate": "2026-05-31",
+        "expected": "4개월"
+      },
+      {
+        "today": "2026-03-14",
+        "maturityDate": "2026-04-10",
+        "expected": "27일"
+      },
+      {
+        "today": "2026-01-10",
+        "maturityDate": "2027-01-10",
+        "expected": "1년"
+      },
+      {
+        "today": "2026-01-10",
+        "maturityDate": "2027-07-10",
+        "expected": "1년 6개월"
+      },
+      {
+        "today": "2026-04-10",
+        "maturityDate": "2026-04-10",
+        "expected": "오늘 만기"
+      },
+      {
+        "today": "2026-04-11",
+        "maturityDate": "2026-04-10",
+        "expected": "만기"
       }
     ]
   }

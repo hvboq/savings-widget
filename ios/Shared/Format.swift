@@ -51,6 +51,35 @@ enum Format {
     }
 
     static func dDay(_ days: Int) -> String { days > 0 ? "D-\(days)" : days == 0 ? "D-Day" : "만기" }
+
+    static func remainingPeriod(_ today: CalendarDate, _ maturityDate: CalendarDate) -> String {
+        let days = today.days(until: maturityDate)
+        if days < 0 { return "만기" }
+        if days == 0 { return "오늘 만기" }
+        let rawMonths = Int64(maturityDate.year - today.year) * 12 + Int64(maturityDate.month - today.month)
+        let months: Int64
+        if rawMonths <= 0 {
+            months = 0
+        } else if today.plusMonths(Int(rawMonths)) > maturityDate {
+            months = rawMonths - 1
+        } else {
+            months = rawMonths
+        }
+        let anchor = months > 0 ? today.plusMonths(Int(months)) : today
+        let remDays = anchor.days(until: maturityDate)
+        let years = months / 12
+        let remMonths = months % 12
+        if years > 0 {
+            if remMonths > 0 { return "\(years)년 \(remMonths)개월" }
+            if remDays > 0 { return "\(years)년 \(remDays)일" }
+            return "\(years)년"
+        }
+        if months > 0 {
+            return remDays > 0 ? "\(months)개월 \(remDays)일" : "\(months)개월"
+        }
+        return "\(remDays)일"
+    }
+
     static func shortDate(_ date: CalendarDate) -> String { "\(date.month)/\(date.day)" }
     static func fullDate(_ date: CalendarDate) -> String { String(format: "%04ld.%02ld.%02ld", date.year, date.month, date.day) }
 }

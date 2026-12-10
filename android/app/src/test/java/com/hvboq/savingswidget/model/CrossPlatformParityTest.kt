@@ -58,8 +58,25 @@ class CrossPlatformParityTest {
     fun estimateFinalAmount() {
         for (case in vectors.cases("estimateFinalAmount")) {
             val actual = SavingsCalculator.estimateFinalAmount(
-                case.field("monthlyAmount").long, case.field("annualRatePercent").double,
-                case.field("depositCount").int, case["taxRate"]?.jsonPrimitive?.double ?: SavingsCalculator.INTEREST_TAX_RATE,
+                monthlyAmount = case.field("monthlyAmount").long,
+                annualRatePercent = case.field("annualRatePercent").double,
+                depositCount = case.field("depositCount").int,
+                taxRate = case["taxRate"]?.jsonPrimitive?.double ?: SavingsCalculator.INTEREST_TAX_RATE,
+                monthlyBenefit = case["monthlyBenefit"]?.jsonPrimitive?.long ?: 0L,
+            )
+            assertEquals(case.toString(), case.field("expected").long, actual)
+        }
+    }
+
+    @Test
+    fun estimateDepositFinalAmount() {
+        for (case in vectors.cases("estimateDepositFinalAmount")) {
+            val actual = SavingsCalculator.estimateDepositFinalAmount(
+                principal = case.field("principal").long,
+                annualRatePercent = case.field("annualRatePercent").double,
+                startDate = case.date("startDate"),
+                maturityDate = case.date("maturityDate"),
+                taxRate = case["taxRate"]?.jsonPrimitive?.double ?: SavingsCalculator.INTEREST_TAX_RATE,
             )
             assertEquals(case.toString(), case.field("expected").long, actual)
         }
@@ -81,5 +98,12 @@ class CrossPlatformParityTest {
         check("dDay") { Format.dDay(it.long) }
         check("shortDate") { Format.shortDate(LocalDate.parse(it.content)) }
         check("fullDate") { Format.fullDate(LocalDate.parse(it.content)) }
+        for (case in formats.cases("remainingPeriod")) {
+            assertEquals(
+                "remainingPeriod $case",
+                case.field("expected").content,
+                Format.remainingPeriod(case.date("today"), case.date("maturityDate")),
+            )
+        }
     }
 }

@@ -58,4 +58,22 @@ final class FormatTests: XCTestCase {
         XCTAssertEqual(Format.fullDate(CalendarDate(2027, 1, 5)), "2027.01.05")
         XCTAssertEqual(Format.fullDate(CalendarDate(22, 12, 9)), "0022.12.09")
     }
+
+    func testRemainingPeriodFormatsYearsMonthsDaysAndBoundaries() {
+        XCTAssertEqual(Format.remainingPeriod(CalendarDate(2026, 4, 11), CalendarDate(2026, 4, 10)), "만기")
+        XCTAssertEqual(Format.remainingPeriod(CalendarDate(2026, 4, 10), CalendarDate(2026, 4, 10)), "오늘 만기")
+        XCTAssertEqual(Format.remainingPeriod(CalendarDate(2026, 3, 14), CalendarDate(2026, 4, 10)), "27일")
+        XCTAssertEqual(Format.remainingPeriod(CalendarDate(2026, 3, 4), CalendarDate(2026, 4, 10)), "1개월 6일")
+        XCTAssertEqual(Format.remainingPeriod(CalendarDate(2026, 1, 31), CalendarDate(2026, 5, 31)), "4개월")
+        XCTAssertEqual(Format.remainingPeriod(CalendarDate(2026, 1, 10), CalendarDate(2027, 1, 10)), "1년")
+        XCTAssertEqual(Format.remainingPeriod(CalendarDate(2026, 1, 10), CalendarDate(2027, 1, 15)), "1년 5일")
+        XCTAssertEqual(Format.remainingPeriod(CalendarDate(2026, 1, 10), CalendarDate(2027, 7, 10)), "1년 6개월")
+    }
+
+    func testRemainingPeriodHandlesMonthEndAndLeapYearEdges() {
+        XCTAssertEqual(Format.remainingPeriod(CalendarDate(2024, 1, 31), CalendarDate(2024, 2, 29)), "1개월")
+        XCTAssertEqual(Format.remainingPeriod(CalendarDate(2024, 2, 29), CalendarDate(2025, 2, 28)), "1년")
+        XCTAssertEqual(Format.remainingPeriod(CalendarDate(2026, 1, 31), CalendarDate(2026, 2, 28)), "1개월")
+        XCTAssertEqual(Format.remainingPeriod(CalendarDate(2024, 2, 29), CalendarDate(2026, 3, 3)), "2년 3일")
+    }
 }

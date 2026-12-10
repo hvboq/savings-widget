@@ -149,6 +149,19 @@ final class SavingsCalculatorTests: XCTestCase {
         }
     }
 
+    func testCalendarDateNonFiniteInstantFallsBackSafely() {
+        XCTAssertEqual(CalendarDate(Date(timeIntervalSince1970: .nan), in: .current), CalendarDate(1970, 1, 1))
+        XCTAssertEqual(CalendarDate(Date(timeIntervalSince1970: .infinity), in: .current), CalendarDate(1970, 1, 1))
+        XCTAssertEqual(CalendarDate(Date(timeIntervalSince1970: -.infinity), in: .current), CalendarDate(1970, 1, 1))
+    }
+
+    func testMalformedJSONRejectsNonFiniteInterestRate() {
+        let encoded = SavingsJson.encode([savings])
+        let nonFinite = encoded.replacingOccurrences(of: #""interestRate":4.5"#, with: #""interestRate":1e400"#)
+        XCTAssertTrue(nonFinite.contains("1e400"))
+        XCTAssertTrue(SavingsJson.decode(nonFinite).isEmpty)
+    }
+
     func testPortfolioUsesDisplayedMaturityAmountAndNearestDates() {
         let today = CalendarDate(2026, 12, 4)
         var matured = savings
@@ -163,5 +176,190 @@ final class SavingsCalculatorTests: XCTestCase {
         XCTAssertEqual(summary.interest, Decimal(active.status.expectedInterest + closed.status.expectedInterest))
         XCTAssertEqual(summary.nextDeposit, CalendarDate(2026, 12, 10))
         XCTAssertEqual(summary.nextMaturity, today)
+    }
+
+    func testJsonRejectsInvalidOrDuplicateIDs() throws {
+        let validLong = String(repeating: "가", count: 42) // 126 UTF-8 bytes
+        var validItem = savings
+        validItem.id = validLong
+        XCTAssertEqual(SavingsJson.decode(SavingsJson.encode([validItem])), [validItem])
+
+        let oversized = String(repeating: "가", count: 43) // 129 UTF-8 bytes
+        for badID in ["", "a\nb", "a\u{00}b", "a\u{7F}b", oversized] {
+            var bad = savings
+            bad.id = badID
+            XCTAssertEqual(SavingsJson.encode([bad]), "", badID)
+            let data = try XCTUnwrap(JSONSerialization.data(withJSONObject: [[
+                "id": badID,
+                "name": "청년 적금",
+                "startDate": "2026-01-10",
+                "maturityDate": "2027-01-10",
+                "currentAmount": 11_000_000,
+                "currentAmountDate": "2026-12-04",
+                "monthlyAmount": 1_000_000,
+                "finalAmount": 12_300_000,
+                "interestRate": 4.5
+            ]]))
+            XCTAssertTrue(SavingsJson.decode(String(decoding: data, as: UTF8.self)).isEmpty, badID)
+        }
+
+        XCTAssertEqual(SavingsJson.encode([savings, savings]), "")
+        let single = SavingsJson.encode([savings])
+        let duplicated = "[" + single.dropFirst().dropLast() + "," + single.dropFirst().dropLast() + "]"
+        XCTAssertTrue(SavingsJson.decode(duplicated).isEmpty)
+    }
+
+    func testFixedDepositStatusUsesElapsedDaysAndMaturityAmount() {
+        let deposit = Savings(
+            id: "dep-1", name: "정기예금 1년",
+            startDate: CalendarDate(2026, 1, 10), maturityDate: CalendarDate(2027, 1, 10),
+            currentAmount: 10_000_000, currentAmountDate: CalendarDate(2026, 1, 10),
+            monthlyAmount: 500_000, finalAmount: 10_296_100, interestRate: 3.5,
+            type: .deposit
+        )
+        let mid = SavingsCalculator.status(deposit, CalendarDate(2026, 7, 10))
+        XCTAssertEqual(mid.estimatedPrincipal, 10_000_000)
+        XCTAssertEqual(mid.displayAmount, 10_000_000)
+        XCTAssertEqual(mid.progress, 181.0 / 365.0, accuracy: 1e-12)
+        XCTAssertEqual(mid.paidCount, 0)
+        XCTAssertEqual(mid.totalCount, 0)
+        XCTAssertEqual(mid.daysToMaturity, 184)
+        XCTAssertNil(mid.nextDepositDate)
+        XCTAssertFalse(mid.isMatured)
+        XCTAssertEqual(mid.expectedInterest, 296_100)
+
+        let matured = SavingsCalculator.status(deposit, CalendarDate(2027, 1, 10))
+        XCTAssertTrue(matured.isMatured)
+        XCTAssertEqual(matured.displayAmount, 10_296_100)
+        XCTAssertEqual(matured.progress, 1)
+
+        var noFinal = deposit
+        noFinal.finalAmount = 0
+        XCTAssertEqual(SavingsCalculator.status(noFinal, CalendarDate(2027, 1, 10)).displayAmount, 10_000_000)
+    }
+
+    func testFreeInstallmentDirectAndScheduledStatus() {
+        let direct = Savings(
+            id: "free-d", name: "자유적금",
+            startDate: CalendarDate(2026, 1, 10), maturityDate: CalendarDate(2027, 1, 10),
+            currentAmount: 1_500_000, currentAmountDate: CalendarDate(2026, 1, 10),
+            monthlyAmount: 300_000, finalAmount: 5_000_000, interestRate: 3.5,
+            type: .free, freeDepositMode: .direct
+        )
+        let directStatus = SavingsCalculator.status(direct, CalendarDate(2026, 7, 10))
+        XCTAssertEqual(directStatus.estimatedPrincipal, 1_500_000)
+        XCTAssertEqual(directStatus.progress, 0.3, accuracy: 1e-12)
+        XCTAssertEqual(directStatus.paidCount, 0)
+        XCTAssertNil(directStatus.nextDepositDate)
+
+        var directNoGoal = direct
+        directNoGoal.finalAmount = 0
+        XCTAssertEqual(SavingsCalculator.status(directNoGoal, CalendarDate(2026, 7, 10)).progress, 181.0 / 365.0, accuracy: 1e-12)
+
+        let scheduled = Savings(
+            id: "free-s", name: "자유적금",
+            startDate: CalendarDate(2026, 1, 10), maturityDate: CalendarDate(2026, 7, 10),
+            currentAmount: 300_000, currentAmountDate: CalendarDate(2026, 1, 10),
+            monthlyAmount: 300_000, finalAmount: 2_000_000, interestRate: 3.5,
+            type: .free, freeDepositMode: .scheduled
+        )
+        let scheduledStatus = SavingsCalculator.status(scheduled, CalendarDate(2026, 3, 10))
+        XCTAssertEqual(scheduledStatus.estimatedPrincipal, 900_000)
+        XCTAssertEqual(scheduledStatus.paidCount, 3)
+        XCTAssertEqual(scheduledStatus.totalCount, 6)
+        XCTAssertEqual(scheduledStatus.nextDepositDate, CalendarDate(2026, 4, 10))
+    }
+
+    func testOpenEndedHousingStatusAndYouthPolicyBenefitEstimate() {
+        let housing = Savings(
+            id: "house-1", name: "주택청약종합저축",
+            startDate: CalendarDate(2026, 1, 10), maturityDate: CalendarDate(2027, 1, 10),
+            currentAmount: 100_000, currentAmountDate: CalendarDate(2026, 1, 10),
+            monthlyAmount: 100_000, finalAmount: 6_000_000, interestRate: 2.8,
+            type: .housing, taxType: .skipped, hasMaturity: false
+        )
+        XCTAssertTrue(housing.isOpenEnded)
+        XCTAssertTrue(housing.usesAutoMonthlyAccrual)
+
+        let status = SavingsCalculator.status(housing, CalendarDate(2026, 4, 10))
+        XCTAssertFalse(status.isMatured)
+        XCTAssertEqual(status.daysToMaturity, 0)
+        XCTAssertEqual(status.paidCount, 4)
+        XCTAssertEqual(status.totalCount, 4)
+        XCTAssertEqual(status.estimatedPrincipal, 400_000)
+        XCTAssertEqual(status.progress, 400_000.0 / 6_000_000.0, accuracy: 1e-12)
+        XCTAssertEqual(status.nextDepositDate, CalendarDate(2026, 5, 10))
+
+        XCTAssertEqual(
+            SavingsCalculator.estimateFinalAmount(1_000_000, 4.5, 12, taxRate: SavingsCalculator.PREFERENTIAL_TAX_RATE),
+            12_264_712
+        )
+        XCTAssertEqual(
+            SavingsCalculator.estimateFinalAmount(500_000, 4.5, 36, taxRate: 0, monthlyBenefit: 30_000),
+            20_328_750
+        )
+    }
+
+    func testEstimateDepositFinalAmountMonthAndDayBasis() {
+        XCTAssertEqual(
+            SavingsCalculator.estimateDepositFinalAmount(
+                10_000_000, 3.5,
+                startDate: CalendarDate(2026, 1, 10), maturityDate: CalendarDate(2027, 1, 10)
+            ),
+            10_296_100
+        )
+        XCTAssertEqual(
+            SavingsCalculator.estimateDepositFinalAmount(
+                10_000_000, 3.5,
+                startDate: CalendarDate(2026, 1, 31), maturityDate: CalendarDate(2026, 7, 31),
+                taxRate: SavingsCalculator.PREFERENTIAL_TAX_RATE
+            ),
+            10_158_375
+        )
+        XCTAssertEqual(
+            SavingsCalculator.estimateDepositFinalAmount(
+                10_000_000, 3.65,
+                startDate: CalendarDate(2026, 1, 1), maturityDate: CalendarDate(2026, 4, 11),
+                taxRate: 0
+            ),
+            10_100_000
+        )
+        XCTAssertEqual(
+            SavingsCalculator.estimateDepositFinalAmount(
+                10_000_000, 3.5,
+                startDate: CalendarDate(2026, 1, 10), maturityDate: CalendarDate(2026, 1, 10)
+            ),
+            10_000_000
+        )
+    }
+
+    func testExtendedFieldsRoundTripWhileDefaultsStayNineKeys() throws {
+        let regularEncoded = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(SavingsJson.encode([savings]).utf8)) as? [[String: Any]])
+        XCTAssertEqual(regularEncoded.first?.count, 9)
+
+        let extended = [
+            Savings(
+                id: "youth-1", name: "청년미래적금",
+                startDate: CalendarDate(2026, 1, 10), maturityDate: CalendarDate(2029, 1, 10),
+                currentAmount: 500_000, currentAmountDate: CalendarDate(2026, 1, 10),
+                monthlyAmount: 500_000, finalAmount: 20_328_750, interestRate: 4.5,
+                type: .youth, taxType: .exempt, monthlyBenefit: 30_000
+            ),
+            Savings(
+                id: "free-1", name: "자유적금",
+                startDate: CalendarDate(2026, 1, 10), maturityDate: CalendarDate(2027, 1, 10),
+                currentAmount: 300_000, currentAmountDate: CalendarDate(2026, 1, 10),
+                monthlyAmount: 300_000, finalAmount: 3_600_000, interestRate: 3.5,
+                type: .free, freeDepositMode: .scheduled, taxType: .preferential
+            ),
+            Savings(
+                id: "housing-1", name: "주택청약종합저축",
+                startDate: CalendarDate(2026, 1, 10), maturityDate: CalendarDate(2027, 1, 10),
+                currentAmount: 100_000, currentAmountDate: CalendarDate(2026, 1, 10),
+                monthlyAmount: 100_000, finalAmount: 6_000_000, interestRate: 2.8,
+                type: .housing, taxType: .skipped, hasMaturity: false
+            )
+        ]
+        XCTAssertEqual(SavingsJson.decode(SavingsJson.encode(extended)), extended)
     }
 }

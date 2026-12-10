@@ -32,10 +32,13 @@ data class SavingsStatus(
  */
 object SavingsCalculator {
     /** 잘못된 입력으로 인한 무한 반복 방지 (100년) */
-    private const val MAX_DEPOSITS = 1200
+    const val MAX_DEPOSITS = 1200
 
     /** 일반과세 이자소득세율 (소득세 14% + 지방소득세 1.4%) */
     const val INTEREST_TAX_RATE = 0.154
+
+    /** 세금우대 이자소득세율 (9.5%) */
+    const val PREFERENTIAL_TAX_RATE = 0.095
 
     fun depositDates(startDate: LocalDate, maturityDate: LocalDate): List<LocalDate> {
         val dates = ArrayList<LocalDate>()
@@ -47,29 +50,110 @@ object SavingsCalculator {
         return dates
     }
 
-    fun status(savings: Savings, today: LocalDate): SavingsStatus {
-        val dates = depositDates(savings.startDate, savings.maturityDate)
-        val paid = dates.count { !it.isAfter(today) }
-        val sinceBase = dates.count { it.isAfter(savings.currentAmountDate) && !it.isAfter(today) }
-        val principal = savings.currentAmount + savings.monthlyAmount * sinceBase
-        val matured = !today.isBefore(savings.maturityDate)
-        val progress = when {
-            matured -> 1.0
-            savings.finalAmount <= 0 -> 0.0
-            else -> (principal.toDouble() / savings.finalAmount).coerceIn(0.0, 1.0)
+    fun openEndedDepositDates(startDate: LocalDate): List<LocalDate> =
+        List(MAX_DEPOSITS) { startDate.plusMonths(it.toLong()) }
+
+    fun status(savings: Savings, today: LocalDate): SavingsStatus = when {
+        savings.type == SavingsType.FIXED_DEPOSIT -> {
+            val principal = savings.currentAmount
+            val matured = !today.isBefore(savings.maturityDate)
+            val daysToMaturity = ChronoUnit.DAYS.between(today, savings.maturityDate)
+            val totalDays = ChronoUnit.DAYS.between(savings.startDate, savings.maturityDate)
+            val elapsedDays = ChronoUnit.DAYS.between(savings.startDate, today)
+            val progress = when {
+                matured -> 1.0
+                totalDays <= 0L -> 0.0
+                else -> (elapsedDays.toDouble() / totalDays.toDouble()).coerceIn(0.0, 1.0)
+            }
+            SavingsStatus(
+                estimatedPrincipal = principal,
+                displayAmount = if (matured && savings.finalAmount > 0L) savings.finalAmount else principal,
+                progress = progress,
+                paidCount = 0,
+                totalCount = 0,
+                daysToMaturity = daysToMaturity,
+                nextDepositDate = null,
+                isMatured = matured,
+                expectedInterest = (savings.finalAmount - principal).coerceAtLeast(0L),
+            )
         }
-        val principalAtMaturity = principal + savings.monthlyAmount * (dates.size - paid)
-        return SavingsStatus(
-            estimatedPrincipal = principal,
-            displayAmount = if (matured) savings.finalAmount else principal,
-            progress = progress,
-            paidCount = paid,
-            totalCount = dates.size,
-            daysToMaturity = ChronoUnit.DAYS.between(today, savings.maturityDate),
-            nextDepositDate = dates.firstOrNull { it.isAfter(today) },
-            isMatured = matured,
-            expectedInterest = (savings.finalAmount - principalAtMaturity).coerceAtLeast(0),
-        )
+        savings.isOpenEnded -> {
+            val dates = openEndedDepositDates(savings.startDate)
+            val paid = dates.count { !it.isAfter(today) }
+            val sinceBase = dates.count { it.isAfter(savings.currentAmountDate) && !it.isAfter(today) }
+            val principal = savings.currentAmount + savings.monthlyAmount * sinceBase
+            val progress = if (savings.finalAmount > 0L) {
+                (principal.toDouble() / savings.finalAmount.toDouble()).coerceIn(0.0, 1.0)
+            } else {
+                0.0
+            }
+            SavingsStatus(
+                estimatedPrincipal = principal,
+                displayAmount = principal,
+                progress = progress,
+                paidCount = paid,
+                totalCount = paid,
+                daysToMaturity = 0L,
+                nextDepositDate = if (savings.monthlyAmount > 0L) dates.firstOrNull { it.isAfter(today) } else null,
+                isMatured = false,
+                expectedInterest = (savings.finalAmount - principal).coerceAtLeast(0L),
+            )
+        }
+        savings.type == SavingsType.FREE_INSTALLMENT && savings.freeDepositMode == FreeDepositMode.DIRECT -> {
+            val principal = savings.currentAmount
+            val matured = !today.isBefore(savings.maturityDate)
+            val daysToMaturity = ChronoUnit.DAYS.between(today, savings.maturityDate)
+            val totalDays = ChronoUnit.DAYS.between(savings.startDate, savings.maturityDate)
+            val elapsedDays = ChronoUnit.DAYS.between(savings.startDate, today)
+            val progress = when {
+                matured -> 1.0
+                savings.finalAmount > 0L -> (principal.toDouble() / savings.finalAmount.toDouble()).coerceIn(0.0, 1.0)
+                totalDays > 0L -> (elapsedDays.toDouble() / totalDays.toDouble()).coerceIn(0.0, 1.0)
+                else -> 0.0
+            }
+            SavingsStatus(
+                estimatedPrincipal = principal,
+                displayAmount = if (matured && savings.finalAmount > 0L) savings.finalAmount else principal,
+                progress = progress,
+                paidCount = 0,
+                totalCount = 0,
+                daysToMaturity = daysToMaturity,
+                nextDepositDate = null,
+                isMatured = matured,
+                expectedInterest = (savings.finalAmount - principal).coerceAtLeast(0L),
+            )
+        }
+        else -> {
+            val dates = depositDates(savings.startDate, savings.maturityDate)
+            val paid = dates.count { !it.isAfter(today) }
+            val sinceBase = dates.count { it.isAfter(savings.currentAmountDate) && !it.isAfter(today) }
+            val principal = savings.currentAmount + savings.monthlyAmount * sinceBase
+            val matured = !today.isBefore(savings.maturityDate)
+            val progress = when {
+                matured -> 1.0
+                savings.finalAmount > 0L -> (principal.toDouble() / savings.finalAmount).coerceIn(0.0, 1.0)
+                savings.type != SavingsType.REGULAR_INSTALLMENT && dates.isNotEmpty() ->
+                    (paid.toDouble() / dates.size).coerceIn(0.0, 1.0)
+                else -> 0.0
+            }
+            val principalAtMaturity = principal + savings.monthlyAmount * (dates.size - paid)
+            val showFinalAmount = matured && (savings.type == SavingsType.REGULAR_INSTALLMENT || savings.finalAmount > 0L)
+            SavingsStatus(
+                estimatedPrincipal = principal,
+                displayAmount = if (showFinalAmount) savings.finalAmount else principal,
+                progress = progress,
+                paidCount = paid,
+                totalCount = dates.size,
+                daysToMaturity = ChronoUnit.DAYS.between(today, savings.maturityDate),
+                nextDepositDate = if (savings.type == SavingsType.HOUSING_SUBSCRIPTION && savings.monthlyAmount <= 0L) {
+                    null
+                } else {
+                    dates.firstOrNull { it.isAfter(today) }
+                },
+                isMatured = matured,
+                expectedInterest = (savings.finalAmount - principalAtMaturity).coerceAtLeast(0L),
+            )
+        }
     }
 
     /** 일정대로 납입했다고 가정한 오늘까지의 원금 */
@@ -89,9 +173,34 @@ object SavingsCalculator {
         annualRatePercent: Double,
         depositCount: Int,
         taxRate: Double = INTEREST_TAX_RATE,
+        monthlyBenefit: Long = 0L,
     ): Long {
         val n = depositCount.toDouble()
         val interest = monthlyAmount * annualRatePercent * n * (n + 1) / 2400.0
-        return monthlyAmount * depositCount + floor(interest * (1 - taxRate) + 1e-6).toLong()
+        val benefit = monthlyBenefit.coerceAtLeast(0L) * depositCount.coerceAtLeast(0)
+        return monthlyAmount * depositCount + benefit + floor(interest * (1 - taxRate) + 1e-6).toLong()
+    }
+
+    /**
+     * 거치식 정기예금의 단리 기준 예상 만기 금액(세후).
+     * 정개월 만기이면 월할(개월 ÷ 12), 그 외에는 일할(일수 ÷ 365)로 계산한다.
+     */
+    fun estimateDepositFinalAmount(
+        principal: Long,
+        annualRatePercent: Double,
+        startDate: LocalDate,
+        maturityDate: LocalDate,
+        taxRate: Double = INTEREST_TAX_RATE,
+    ): Long {
+        if (!maturityDate.isAfter(startDate) || principal <= 0L) return principal.coerceAtLeast(0L)
+        val rawMonths = (maturityDate.year.toLong() - startDate.year.toLong()) * 12L +
+            (maturityDate.monthValue - startDate.monthValue).toLong()
+        val gross = if (rawMonths in 1L..MAX_DEPOSITS.toLong() && startDate.plusMonths(rawMonths) == maturityDate) {
+            principal * annualRatePercent * rawMonths / 1200.0
+        } else {
+            val days = ChronoUnit.DAYS.between(startDate, maturityDate)
+            principal * annualRatePercent * days / 36500.0
+        }
+        return principal + floor(gross * (1 - taxRate) + 1e-6).toLong()
     }
 }
