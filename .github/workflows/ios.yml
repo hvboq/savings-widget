@@ -23,8 +23,8 @@ jobs:
       run:
         working-directory: ios
     steps:
-      - uses: actions/checkout@v7
-      - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: bash scripts/install-ci-xcodegen.sh
       - run: xcodegen generate
       - name: Test on an available iPhone
         run: |
