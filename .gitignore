@@ -12,6 +12,7 @@ local.properties
 captures/
 *.jks
 *.keystore
+keystore.properties
 
 # iOS / Xcode — 프로젝트와 Info.plist·entitlements는 ios/project.yml에서 XcodeGen이 생성한다.
 ios/*.xcodeproj/
@@ -21,3 +22,15 @@ ios/**/*.entitlements
 DerivedData/
 xcuserdata/
 *.xcuserstate
+
+# Fastlane
+**/fastlane/report.xml
+**/fastlane/Preview.html
+**/fastlane/screenshots/
+**/fastlane/test_output/
+*.ipa
+*.dSYM.zip
+*.mobileprovision
+*.p12
+*.cer
+vendor/bundle/
