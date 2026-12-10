@@ -1,0 +1,445 @@
+require "base64"
+require "fileutils"
+require "json"
+require "open3"
+require "securerandom"
+require "shellwords"
+require "tempfile"
+require "tmpdir"
+
+IOS_DIR = File.expand_path("..", __dir__)
+PROJECT_PATH = File.join(IOS_DIR, "SavingsWidget.xcodeproj")
+SCHEME = "SavingsWidget"
+APP_TARGET = "SavingsWidget"
+WIDGET_TARGET = "SavingsWidgetExtension"
+APP_IDENTIFIER = "com.hvboq.savingswidget"
+WIDGET_IDENTIFIER = "com.hvboq.savingswidget.widget"
+OUTPUT_DIR = File.join(IOS_DIR, "build", "fastlane")
+
+default_platform(:ios)
+
+def non_empty(value)
+  str = value.to_s.strip
+  str.empty? ? nil : str
+end
+
+def resolve_version_name(options)
+  value = non_empty(options[:version_name] || ENV["VERSION_NAME"])
+  return nil if value.nil?
+  UI.user_error!("잘못된 version_name 값입니다: #{value} (/\\A[0-9A-Za-z._+-]+\\z/ 형태여야 합니다)") unless value =~ /\A[0-9A-Za-z._+-]+\z/
+  value
+end
+
+def resolve_build_number(options)
+  value = non_empty(options[:build_number] || ENV["BUILD_NUMBER"])
+  return nil if value.nil?
+  unless value =~ /\A[1-9]\d*\z/ && value.to_i <= 2_100_000_000
+    UI.user_error!("잘못된 build_number 값입니다: #{value} (1..2100000000 범위의 양의 정수여야 합니다)")
+  end
+  value
+end
+
+def display_version(options)
+  resolve_version_name(options) || "1.0.0"
+end
+
+def skip_tests?(options)
+  raw = options.key?(:skip_tests) ? options[:skip_tests] : ENV["SKIP_TESTS"]
+  raw == true || raw.to_s.strip.downcase == "true"
+end
+
+def resolve_ios_simulator_destination(options = {})
+  explicit = non_empty(options[:destination] || ENV["IOS_TEST_DESTINATION"])
+  return explicit if explicit
+
+  json_output, status = Open3.capture2("xcrun", "simctl", "list", "devices", "available", "-j")
+  UI.user_error!("사용 가능한 iOS 시뮬레이터 목록을 조회할 수 없습니다.") unless status.success?
+
+  devices_by_runtime = JSON.parse(json_output).fetch("devices", {})
+  ios_runtimes = devices_by_runtime.keys.select { |runtime| runtime.include?(".iOS-") }
+  sorted_runtimes = ios_runtimes.sort_by do |runtime|
+    version_part = runtime.split(".iOS-", 2).last
+    (version_part.split("-").map(&:to_i) + [0, 0, 0]).first(3)
+  end.reverse
+
+  sorted_runtimes.each do |runtime|
+    devices = devices_by_runtime[runtime] || []
+    iphone = devices.find do |device|
+      device["isAvailable"] != false && device["name"].to_s.start_with?("iPhone")
+    end
+    return "platform=iOS Simulator,id=#{iphone['udid']}" if iphone && iphone["udid"]
+  end
+
+  UI.user_error!("사용 가능한 iPhone 시뮬레이터를 찾을 수 없습니다. IOS_TEST_DESTINATION을 지정하세요.")
+end
+
+def build_version_xcargs(options)
+  args = []
+  version_name = resolve_version_name(options)
+  build_number = resolve_build_number(options)
+  args << "MARKETING_VERSION=#{Shellwords.escape(version_name)}" if version_name
+  args << "CURRENT_PROJECT_VERSION=#{Shellwords.escape(build_number)}" if build_number
+  args.join(" ")
+end
+
+def read_profile_plist_value(profile_path, key_path)
+  plist_xml, status = Open3.capture2("security", "cms", "-D", "-i", profile_path)
+  UI.user_error!("프로비저닝 프로파일을 디코드할 수 없습니다: #{profile_path}") unless status.success?
+
+  Tempfile.create(["profile", ".plist"]) do |tmp|
+    tmp.write(plist_xml)
+    tmp.flush
+    value, pb_status = Open3.capture2("/usr/libexec/PlistBuddy", "-c", "Print :#{key_path}", tmp.path)
+    UI.user_error!("프로파일에서 '#{key_path}' 값을 읽을 수 없습니다: #{profile_path}") unless pb_status.success?
+    value.strip
+  end
+end
+
+def decode_base64_to_file(encoded, path)
+  cleaned = encoded.to_s.gsub(/\s+/, "")
+  UI.user_error!("Base64 자격 증명이 비어 있습니다: #{path}") if cleaned.empty?
+
+  decoded = begin
+    Base64.strict_decode64(cleaned)
+  rescue ArgumentError
+    UI.user_error!("유효하지 않은 Base64 형식입니다: #{path}")
+  end
+  UI.user_error!("디코딩된 자격 증명이 비어 있습니다: #{path}") if decoded.empty?
+
+  File.open(path, "wb", 0o600) { |f| f.write(decoded) }
+  File.chmod(0o600, path)
+end
+
+def export_method_to_match_type(export_method)
+  case export_method
+  when "app-store"
+    "appstore"
+  when "ad-hoc"
+    "adhoc"
+  when "development"
+    "development"
+  when "enterprise"
+    "enterprise"
+  else
+    UI.user_error!("지원하지 않는 export_method입니다: #{export_method}")
+  end
+end
+
+def export_method_to_identity(export_method)
+  export_method == "development" ? "Apple Development" : "Apple Distribution"
+end
+
+def asc_api_key_configured?
+  !non_empty(ENV["ASC_KEY_ID"]).nil? &&
+    !non_empty(ENV["ASC_ISSUER_ID"]).nil? &&
+    !non_empty(ENV["ASC_KEY_CONTENT"]).nil?
+end
+
+def load_asc_api_key
+  key_id = non_empty(ENV["ASC_KEY_ID"])
+  issuer_id = non_empty(ENV["ASC_ISSUER_ID"])
+  key_content = non_empty(ENV["ASC_KEY_CONTENT"])
+  if key_id.nil? || issuer_id.nil? || key_content.nil?
+    UI.user_error!("App Store Connect API 키 환경변수(ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_CONTENT)가 필요합니다.")
+  end
+
+  is_base64 = !(key_content =~ /-----BEGIN [A-Z ]*PRIVATE KEY-----/)
+  app_store_connect_api_key(
+    key_id: key_id,
+    issuer_id: issuer_id,
+    key_content: key_content,
+    is_key_content_base64: is_base64,
+    in_house: false
+  )
+end
+
+def configure_target_signing(target_name:, team_id:, automatic:, profile_name: nil, code_sign_identity: nil)
+  params = {
+    path: PROJECT_PATH,
+    targets: [target_name],
+    use_automatic_signing: automatic
+  }
+  params[:team_id] = team_id if team_id
+  params[:profile_name] = profile_name if profile_name
+  params[:code_sign_identity] = code_sign_identity if code_sign_identity
+  update_code_signing_settings(params)
+end
+
+def auto_detect_signing_mode
+  has_manual = !non_empty(ENV["IOS_CERTIFICATE_BASE64"]).nil? &&
+    !non_empty(ENV["IOS_APP_PROVISIONING_PROFILE_BASE64"]).nil? &&
+    !non_empty(ENV["IOS_WIDGET_PROVISIONING_PROFILE_BASE64"]).nil?
+  return "manual" if has_manual
+  return "match" unless non_empty(ENV["MATCH_GIT_URL"]).nil?
+  return "automatic" if !non_empty(ENV["IOS_TEAM_ID"]).nil? && !is_ci
+
+  UI.user_error!(
+    "iOS 서명 설정이 없습니다. 수동 서명 시크릿(IOS_CERTIFICATE_BASE64, IOS_APP_PROVISIONING_PROFILE_BASE64, " \
+    "IOS_WIDGET_PROVISIONING_PROFILE_BASE64), Match(MATCH_GIT_URL), 또는 로컬 자동 서명(IOS_TEAM_ID)을 구성하거나 " \
+    "build_unsigned 레인을 사용하세요."
+  )
+end
+
+platform :ios do
+  desc "XcodeGen 명세(ios/project.yml)로 SavingsWidget.xcodeproj를 생성합니다."
+  lane :generate_project do
+    Dir.chdir(IOS_DIR) do
+      sh("xcodegen generate")
+    end
+  end
+
+  desc "사용 가능한 iPhone 시뮬레이터에서 XCTest를 실행합니다."
+  lane :test do |options|
+    generate_project
+    test_output_dir = File.join(OUTPUT_DIR, "test_output")
+    FileUtils.mkdir_p(test_output_dir)
+
+    run_tests(
+      project: PROJECT_PATH,
+      scheme: SCHEME,
+      destination: resolve_ios_simulator_destination(options),
+      xcargs: "CODE_SIGNING_ALLOWED=NO",
+      output_directory: test_output_dir,
+      output_types: "junit"
+    )
+  end
+
+  desc "XCTest 실행 후 코드 서명 없이 iOS Release xcarchive를 빌드해 zip으로 패키징합니다."
+  lane :build_unsigned do |options|
+    version = display_version(options)
+    configuration = non_empty(options[:configuration] || ENV["IOS_CONFIGURATION"]) || "Release"
+    xcargs = build_version_xcargs(options)
+    test(options) unless skip_tests?(options)
+    generate_project
+    FileUtils.mkdir_p(OUTPUT_DIR)
+
+    archive_path = File.join(OUTPUT_DIR, "SavingsWidget.xcarchive")
+    FileUtils.rm_rf(archive_path)
+
+    build_params = {
+      project: PROJECT_PATH,
+      scheme: SCHEME,
+      configuration: configuration,
+      destination: "generic/platform=iOS",
+      skip_codesigning: true,
+      skip_package_ipa: true,
+      archive_path: archive_path,
+      output_directory: OUTPUT_DIR,
+      clean: true
+    }
+    build_params[:xcargs] = xcargs unless xcargs.empty?
+
+    build_app(build_params)
+
+    zip_path = File.join(OUTPUT_DIR, "SavingsWidget-v#{version}-unsigned.xcarchive.zip")
+    FileUtils.rm_f(zip_path)
+    sh(Shellwords.join(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", archive_path, zip_path]))
+    UI.success("미서명 아카이브 저장: #{zip_path}")
+    zip_path
+  end
+
+  desc "XCTest 실행 후 서명된 iOS IPA를 빌드합니다."
+  lane :build_release do |options|
+    configuration = non_empty(options[:configuration] || ENV["IOS_CONFIGURATION"]) || "Release"
+    export_method = non_empty(options[:export_method] || ENV["IOS_EXPORT_METHOD"]) || "app-store"
+    match_type = export_method_to_match_type(export_method)
+    signing_mode = non_empty(options[:signing_mode] || ENV["IOS_SIGNING_MODE"]) || auto_detect_signing_mode
+    unless ["manual", "match", "automatic"].include?(signing_mode)
+      UI.user_error!("지원하지 않는 signing_mode입니다: #{signing_mode} (manual, match, automatic 중 하나여야 합니다)")
+    end
+    output_name = "SavingsWidget-v#{display_version(options)}.ipa"
+    xcargs = build_version_xcargs(options)
+    identity = export_method_to_identity(export_method)
+
+    test(options) unless skip_tests?(options)
+    generate_project
+    FileUtils.mkdir_p(OUTPUT_DIR)
+
+    case signing_mode
+    when "manual"
+      cert_b64 = non_empty(ENV["IOS_CERTIFICATE_BASE64"])
+      app_profile_b64 = non_empty(ENV["IOS_APP_PROVISIONING_PROFILE_BASE64"])
+      widget_profile_b64 = non_empty(ENV["IOS_WIDGET_PROVISIONING_PROFILE_BASE64"])
+      if cert_b64.nil? || app_profile_b64.nil? || widget_profile_b64.nil?
+        UI.user_error!(
+          "수동 서명에는 IOS_CERTIFICATE_BASE64, IOS_APP_PROVISIONING_PROFILE_BASE64, " \
+          "IOS_WIDGET_PROVISIONING_PROFILE_BASE64가 모두 필요합니다."
+        )
+      end
+
+      cert_password = ENV.fetch("IOS_CERTIFICATE_PASSWORD", "")
+      tmp_dir = Dir.mktmpdir("savingswidget-signing")
+      keychain_name = "savingswidget-ci-#{SecureRandom.hex(4)}.keychain"
+      keychain_password = SecureRandom.hex(24)
+
+      begin
+        create_keychain(
+          name: keychain_name,
+          password: keychain_password,
+          default_keychain: is_ci,
+          add_to_search_list: true,
+          unlock: true,
+          timeout: 3600,
+          lock_when_sleeps: false
+        )
+
+        p12_path = File.join(tmp_dir, "cert.p12")
+        app_profile_path = File.join(tmp_dir, "app.mobileprovision")
+        widget_profile_path = File.join(tmp_dir, "widget.mobileprovision")
+
+        decode_base64_to_file(cert_b64, p12_path)
+        decode_base64_to_file(app_profile_b64, app_profile_path)
+        decode_base64_to_file(widget_profile_b64, widget_profile_path)
+
+        import_certificate(
+          certificate_path: p12_path,
+          certificate_password: cert_password,
+          keychain_name: keychain_name,
+          keychain_password: keychain_password
+        )
+
+        install_provisioning_profile(path: app_profile_path)
+        install_provisioning_profile(path: widget_profile_path)
+
+        app_profile_name = non_empty(ENV["IOS_APP_PROVISIONING_PROFILE_NAME"]) ||
+          read_profile_plist_value(app_profile_path, "Name")
+        widget_profile_name = non_empty(ENV["IOS_WIDGET_PROVISIONING_PROFILE_NAME"]) ||
+          read_profile_plist_value(widget_profile_path, "Name")
+        team_id = non_empty(options[:team_id] || ENV["IOS_TEAM_ID"]) ||
+          read_profile_plist_value(app_profile_path, "TeamIdentifier:0")
+
+        configure_target_signing(
+          target_name: APP_TARGET,
+          team_id: team_id,
+          automatic: false,
+          profile_name: app_profile_name,
+          code_sign_identity: identity
+        )
+        configure_target_signing(
+          target_name: WIDGET_TARGET,
+          team_id: team_id,
+          automatic: false,
+          profile_name: widget_profile_name,
+          code_sign_identity: identity
+        )
+
+        build_params = {
+          project: PROJECT_PATH,
+          scheme: SCHEME,
+          configuration: configuration,
+          export_method: export_method,
+          output_directory: OUTPUT_DIR,
+          output_name: output_name,
+          clean: true,
+          export_options: {
+            method: export_method,
+            provisioningProfiles: {
+              APP_IDENTIFIER => app_profile_name,
+              WIDGET_IDENTIFIER => widget_profile_name
+            }
+          }
+        }
+        build_params[:xcargs] = xcargs unless xcargs.empty?
+        build_app(build_params)
+      ensure
+        begin
+          delete_keychain(name: keychain_name)
+        rescue StandardError => e
+          UI.important("임시 키체인 정리 중 경고: #{e.message}")
+        end
+        FileUtils.rm_rf(tmp_dir)
+      end
+
+    when "match"
+      setup_ci if is_ci
+
+      match_params = {
+        type: match_type,
+        app_identifier: [APP_IDENTIFIER, WIDGET_IDENTIFIER],
+        readonly: is_ci
+      }
+      match_params[:api_key] = load_asc_api_key if asc_api_key_configured?
+      team_id = non_empty(options[:team_id] || ENV["IOS_TEAM_ID"])
+      match_params[:team_id] = team_id if team_id
+      match(match_params)
+
+      app_profile_name = non_empty(ENV["sigh_#{APP_IDENTIFIER}_#{match_type}_profile-name"])
+      widget_profile_name = non_empty(ENV["sigh_#{WIDGET_IDENTIFIER}_#{match_type}_profile-name"])
+      if app_profile_name.nil? || widget_profile_name.nil?
+        UI.user_error!("Match가 앱 또는 위젯 프로비저닝 프로파일 이름을 반환하지 않았습니다.")
+      end
+
+      resolved_team_id = team_id || non_empty(ENV["sigh_#{APP_IDENTIFIER}_#{match_type}_team-id"])
+      configure_target_signing(
+        target_name: APP_TARGET,
+        team_id: resolved_team_id,
+        automatic: false,
+        profile_name: app_profile_name,
+        code_sign_identity: identity
+      )
+      configure_target_signing(
+        target_name: WIDGET_TARGET,
+        team_id: resolved_team_id,
+        automatic: false,
+        profile_name: widget_profile_name,
+        code_sign_identity: identity
+      )
+
+      build_params = {
+        project: PROJECT_PATH,
+        scheme: SCHEME,
+        configuration: configuration,
+        export_method: export_method,
+        output_directory: OUTPUT_DIR,
+        output_name: output_name,
+        clean: true,
+        export_options: {
+          method: export_method,
+          provisioningProfiles: {
+            APP_IDENTIFIER => app_profile_name,
+            WIDGET_IDENTIFIER => widget_profile_name
+          }
+        }
+      }
+      build_params[:xcargs] = xcargs unless xcargs.empty?
+      build_app(build_params)
+
+    when "automatic"
+      team_id = non_empty(options[:team_id] || ENV["IOS_TEAM_ID"])
+      UI.user_error!("자동 서명을 위해서는 IOS_TEAM_ID 또는 team_id 옵션이 필요합니다.") unless team_id
+
+      configure_target_signing(target_name: APP_TARGET, team_id: team_id, automatic: true)
+      configure_target_signing(target_name: WIDGET_TARGET, team_id: team_id, automatic: true)
+
+      auto_xcargs = [xcargs, "-allowProvisioningUpdates"].reject(&:empty?).join(" ")
+      build_app(
+        project: PROJECT_PATH,
+        scheme: SCHEME,
+        configuration: configuration,
+        export_method: export_method,
+        output_directory: OUTPUT_DIR,
+        output_name: output_name,
+        clean: true,
+        xcargs: auto_xcargs
+      )
+    else
+      UI.user_error!("지원하지 않는 signing_mode입니다: #{signing_mode} (manual, match, automatic 중 하나여야 합니다)")
+    end
+
+    lane_context[SharedValues::IPA_OUTPUT_PATH]
+  end
+
+  desc "App Store용 릴리스 IPA를 빌드하여 TestFlight에 업로드합니다."
+  lane :deploy_testflight do |options|
+    api_key = load_asc_api_key
+    itc_team_id = non_empty(options[:itc_team_id] || ENV["ITC_TEAM_ID"] || ENV["FASTLANE_ITC_TEAM_ID"])
+    ENV["FASTLANE_ITC_TEAM_ID"] = itc_team_id if itc_team_id && non_empty(ENV["FASTLANE_ITC_TEAM_ID"]).nil?
+    ipa_path = build_release(options.merge(export_method: "app-store"))
+
+    upload_to_testflight(
+      api_key: api_key,
+      ipa: ipa_path,
+      skip_waiting_for_build_processing: true
+    )
+  end
+end

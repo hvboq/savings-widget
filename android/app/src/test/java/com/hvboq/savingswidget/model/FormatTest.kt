@@ -48,4 +48,35 @@ class FormatTest {
         assertEquals("1/5", Format.shortDate(LocalDate.of(2027, 1, 5)))
         assertEquals("2027.01.05", Format.fullDate(LocalDate.of(2027, 1, 5)))
     }
+
+    @Test
+    fun koreanUnitsAndRateNumber_handleExtremeAndNonFiniteValuesSafely() {
+        assertEquals("-1억 6,789원", Format.koreanUnits(-100_006_789))
+        assertEquals("-원", Format.koreanUnits(Long.MIN_VALUE))
+        assertEquals("92,233,720,368억 5,477만 5,807원", Format.koreanUnits(Long.MAX_VALUE))
+        assertEquals("", Format.rateNumber(Double.NaN))
+        assertEquals("", Format.rateNumber(Double.POSITIVE_INFINITY))
+        assertEquals("", Format.rateNumber(Double.NEGATIVE_INFINITY))
+        assertEquals("0", Format.rateNumber(-0.004))
+    }
+
+    @Test
+    fun remainingPeriod_formatsYearsMonthsDaysAndBoundaries() {
+        assertEquals("만기", Format.remainingPeriod(LocalDate.of(2026, 4, 11), LocalDate.of(2026, 4, 10)))
+        assertEquals("오늘 만기", Format.remainingPeriod(LocalDate.of(2026, 4, 10), LocalDate.of(2026, 4, 10)))
+        assertEquals("27일", Format.remainingPeriod(LocalDate.of(2026, 3, 14), LocalDate.of(2026, 4, 10)))
+        assertEquals("1개월 6일", Format.remainingPeriod(LocalDate.of(2026, 3, 4), LocalDate.of(2026, 4, 10)))
+        assertEquals("4개월", Format.remainingPeriod(LocalDate.of(2026, 1, 31), LocalDate.of(2026, 5, 31)))
+        assertEquals("1년", Format.remainingPeriod(LocalDate.of(2026, 1, 10), LocalDate.of(2027, 1, 10)))
+        assertEquals("1년 5일", Format.remainingPeriod(LocalDate.of(2026, 1, 10), LocalDate.of(2027, 1, 15)))
+        assertEquals("1년 6개월", Format.remainingPeriod(LocalDate.of(2026, 1, 10), LocalDate.of(2027, 7, 10)))
+    }
+
+    @Test
+    fun remainingPeriod_handlesMonthEndAndLeapYearEdges() {
+        assertEquals("1개월", Format.remainingPeriod(LocalDate.of(2024, 1, 31), LocalDate.of(2024, 2, 29)))
+        assertEquals("1년", Format.remainingPeriod(LocalDate.of(2024, 2, 29), LocalDate.of(2025, 2, 28)))
+        assertEquals("1개월", Format.remainingPeriod(LocalDate.of(2026, 1, 31), LocalDate.of(2026, 2, 28)))
+        assertEquals("2년 3일", Format.remainingPeriod(LocalDate.of(2024, 2, 29), LocalDate.of(2026, 3, 3)))
+    }
 }

@@ -3,9 +3,12 @@
     <color name="ic_launcher_background">#1E7A46</color>
 
     <!-- 위젯 선택 화면의 미리보기(widget_preview.xml)용 -->
-    <color name="widget_preview_background">#EAF4EA</color>
-    <color name="widget_preview_primary">#1E6B3E</color>
-    <color name="widget_preview_text">#181D18</color>
-    <color name="widget_preview_secondary">#414941</color>
-    <color name="widget_preview_track">#1F000000</color>
+    <color name="widget_preview_background">#FFFFFF</color>
+    <color name="widget_preview_panel">#F2F2F7</color>
+    <color name="widget_preview_primary">#248A3D</color>
+    <color name="widget_preview_text">#1C1C1E</color>
+    <color name="widget_preview_secondary">#6C6C70</color>
+    <color name="widget_preview_track">#E5E5EA</color>
+    <color name="widget_preview_badge">#E2F6E7</color>
+    <color name="widget_preview_badge_text">#0A3D18</color>
 </resources>

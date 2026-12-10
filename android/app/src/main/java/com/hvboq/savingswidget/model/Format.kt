@@ -3,6 +3,7 @@ package com.hvboq.savingswidget.model
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.floor
@@ -34,8 +35,11 @@ object Format {
     }
 
     /** 4.5 → "4.5", 4.0 → "4", 3.25 → "3.25" */
-    fun rateNumber(percent: Double): String =
-        BigDecimal.valueOf(percent).setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+    fun rateNumber(percent: Double): String {
+        if (!percent.isFinite()) return ""
+        val rounded = BigDecimal.valueOf(percent).setScale(2, RoundingMode.HALF_UP).stripTrailingZeros()
+        return if (rounded.compareTo(BigDecimal.ZERO) == 0) "0" else rounded.toPlainString()
+    }
 
     fun rate(percent: Double): String = rateNumber(percent) + "%"
 
@@ -46,6 +50,33 @@ object Format {
         daysToMaturity > 0 -> "D-$daysToMaturity"
         daysToMaturity == 0L -> "D-Day"
         else -> "만기"
+    }
+
+    /** 만기까지 남은 기간을 연·개월·일 단위로 표시한다. */
+    fun remainingPeriod(today: LocalDate, maturityDate: LocalDate): String {
+        val days = ChronoUnit.DAYS.between(today, maturityDate)
+        if (days < 0L) return "만기"
+        if (days == 0L) return "오늘 만기"
+        val rawMonths = (maturityDate.year.toLong() - today.year.toLong()) * 12L +
+            (maturityDate.monthValue - today.monthValue).toLong()
+        val months = when {
+            rawMonths <= 0L -> 0L
+            today.plusMonths(rawMonths).isAfter(maturityDate) -> rawMonths - 1L
+            else -> rawMonths
+        }
+        val anchor = if (months > 0L) today.plusMonths(months) else today
+        val remDays = ChronoUnit.DAYS.between(anchor, maturityDate)
+        val years = months / 12L
+        val remMonths = months % 12L
+        return when {
+            years > 0L -> when {
+                remMonths > 0L -> "${years}년 ${remMonths}개월"
+                remDays > 0L -> "${years}년 ${remDays}일"
+                else -> "${years}년"
+            }
+            months > 0L -> if (remDays > 0L) "${months}개월 ${remDays}일" else "${months}개월"
+            else -> "${remDays}일"
+        }
     }
 
     fun shortDate(date: LocalDate): String = "${date.monthValue}/${date.dayOfMonth}"

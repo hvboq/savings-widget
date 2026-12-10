@@ -1,0 +1,42 @@
+name: iOS
+
+on:
+  push:
+    branches: [main]
+    paths: ['ios/**', 'shared/**', '.github/workflows/ios.yml']
+  pull_request:
+    paths: ['ios/**', 'shared/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v7
+      - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - run: xcodegen generate
+      - name: Test on an available iPhone
+        run: |
+          device=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          runtimes = sorted(
+              (r for r in devices if ".iOS-" in r and all(p.isdigit() for p in r.split(".iOS-", 1)[1].split("-"))),
+              key=lambda r: tuple(int(p) for p in r.split(".iOS-", 1)[1].split("-")),
+              reverse=True,
+          )
+          print(next(d["udid"] for r in runtimes for d in devices[r] if d.get("isAvailable", True) is not False and d["name"].startswith("iPhone")))
+          ')
+          xcodebuild test -project SavingsWidget.xcodeproj -scheme SavingsWidget \
+            -destination "platform=iOS Simulator,id=$device" CODE_SIGNING_ALLOWED=NO

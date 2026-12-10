@@ -1,5 +1,8 @@
 package com.hvboq.savingswidget.model
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -129,5 +132,238 @@ class SavingsCalculatorTest {
         assertEquals(items, SavingsJson.decode(SavingsJson.encode(items)))
         assertTrue(SavingsJson.decode(null).isEmpty())
         assertTrue(SavingsJson.decode("not json").isEmpty())
+    }
+
+    @Test
+    fun json_rejectsNonFiniteInterestRate() {
+        assertTrue(runCatching { SavingsJson.encode(listOf(savings.copy(interestRate = Double.NaN))) }.isFailure)
+        assertTrue(
+            runCatching { SavingsJson.encode(listOf(savings.copy(interestRate = Double.POSITIVE_INFINITY))) }.isFailure,
+        )
+        val hugeToken =
+            """[{"id":"a","name":"x","startDate":"2026-01-10","maturityDate":"2027-01-10",""" +
+                """"currentAmount":0,"currentAmountDate":"2026-01-10","monthlyAmount":0,"finalAmount":0,"""
+        assertTrue(SavingsJson.decode(hugeToken + """"interestRate":1e400}]""").isEmpty())
+        assertTrue(SavingsJson.decode(hugeToken + """"interestRate":NaN}]""").isEmpty())
+    }
+
+    @Test
+    fun json_rejectsInvalidOrDuplicateIds() {
+        val longValidId = "가".repeat(42) // 126 UTF-8 bytes
+        val validItem = savings.copy(id = longValidId)
+        assertEquals(listOf(validItem), SavingsJson.decode(SavingsJson.encode(listOf(validItem))))
+
+        val oversizedId = "가".repeat(43) // 129 UTF-8 bytes
+        for (badId in listOf("", "a\nb", "a\u0000b", "a\u007Fb", oversizedId)) {
+            val bad = savings.copy(id = badId)
+            assertTrue("Expected encode failure for id='$badId'", runCatching { SavingsJson.encode(listOf(bad)) }.isFailure)
+            val escapedId = badId
+                .replace("\\", "\\\\")
+                .replace("\n", "\\n")
+                .replace("\u0000", "\\u0000")
+                .replace("\u007F", "\\u007f")
+            val raw = SavingsJson.encode(listOf(savings)).replace(""""id":"test"""", """"id":"$escapedId"""")
+            assertTrue("Expected decode empty for id='$badId'", SavingsJson.decode(raw).isEmpty())
+        }
+
+        assertTrue(runCatching { SavingsJson.encode(listOf(savings, savings)) }.isFailure)
+        val singleJson = SavingsJson.encode(listOf(savings))
+        val dupJson = "[" + singleJson.removePrefix("[").removeSuffix("]") + "," + singleJson.removePrefix("[").removeSuffix("]") + "]"
+        assertTrue(SavingsJson.decode(dupJson).isEmpty())
+    }
+
+    @Test
+    fun status_fixedDeposit_usesTimeProgressAndMaturityAmount() {
+        val deposit = Savings(
+            id = "dep-1",
+            name = "정기예금 1년",
+            startDate = LocalDate.of(2026, 1, 10),
+            maturityDate = LocalDate.of(2027, 1, 10),
+            currentAmount = 10_000_000L,
+            currentAmountDate = LocalDate.of(2026, 1, 10),
+            monthlyAmount = 500_000L,
+            finalAmount = 10_296_100L,
+            interestRate = 3.5,
+            type = SavingsType.FIXED_DEPOSIT,
+        )
+        val mid = SavingsCalculator.status(deposit, LocalDate.of(2026, 7, 10))
+        assertEquals(10_000_000L, mid.estimatedPrincipal)
+        assertEquals(10_000_000L, mid.displayAmount)
+        assertEquals(181.0 / 365.0, mid.progress, 1e-12)
+        assertEquals(0, mid.paidCount)
+        assertEquals(0, mid.totalCount)
+        assertEquals(184L, mid.daysToMaturity)
+        assertNull(mid.nextDepositDate)
+        assertFalse(mid.isMatured)
+        assertEquals(296_100L, mid.expectedInterest)
+
+        val matured = SavingsCalculator.status(deposit, LocalDate.of(2027, 1, 10))
+        assertTrue(matured.isMatured)
+        assertEquals(10_296_100L, matured.displayAmount)
+        assertEquals(1.0, matured.progress, 0.0)
+
+        val maturedNoFinal = SavingsCalculator.status(deposit.copy(finalAmount = 0L), LocalDate.of(2027, 1, 10))
+        assertEquals(10_000_000L, maturedNoFinal.displayAmount)
+    }
+
+    @Test
+    fun status_freeInstallment_directAndScheduledModes() {
+        val direct = Savings(
+            id = "free-d",
+            name = "자유적금",
+            startDate = LocalDate.of(2026, 1, 10),
+            maturityDate = LocalDate.of(2027, 1, 10),
+            currentAmount = 1_500_000L,
+            currentAmountDate = LocalDate.of(2026, 1, 10),
+            monthlyAmount = 300_000L,
+            finalAmount = 5_000_000L,
+            interestRate = 3.5,
+            type = SavingsType.FREE_INSTALLMENT,
+            freeDepositMode = FreeDepositMode.DIRECT,
+        )
+        val directStatus = SavingsCalculator.status(direct, LocalDate.of(2026, 7, 10))
+        assertEquals(1_500_000L, directStatus.estimatedPrincipal)
+        assertEquals(0.3, directStatus.progress, 1e-12)
+        assertEquals(0, directStatus.paidCount)
+        assertNull(directStatus.nextDepositDate)
+
+        val directNoGoal = SavingsCalculator.status(direct.copy(finalAmount = 0L), LocalDate.of(2026, 7, 10))
+        assertEquals(181.0 / 365.0, directNoGoal.progress, 1e-12)
+
+        val scheduled = direct.copy(
+            id = "free-s",
+            maturityDate = LocalDate.of(2026, 7, 10),
+            currentAmount = 300_000L,
+            monthlyAmount = 300_000L,
+            finalAmount = 2_000_000L,
+            freeDepositMode = FreeDepositMode.SCHEDULED,
+        )
+        val scheduledStatus = SavingsCalculator.status(scheduled, LocalDate.of(2026, 3, 10))
+        assertEquals(900_000L, scheduledStatus.estimatedPrincipal)
+        assertEquals(3, scheduledStatus.paidCount)
+        assertEquals(6, scheduledStatus.totalCount)
+        assertEquals(LocalDate.of(2026, 4, 10), scheduledStatus.nextDepositDate)
+    }
+
+    @Test
+    fun status_openEndedHousing_tracksPaidCountWithoutMaturity() {
+        val housing = Savings(
+            id = "house-1",
+            name = "주택청약종합저축",
+            startDate = LocalDate.of(2026, 1, 10),
+            maturityDate = LocalDate.of(2027, 1, 10),
+            currentAmount = 100_000L,
+            currentAmountDate = LocalDate.of(2026, 1, 10),
+            monthlyAmount = 100_000L,
+            finalAmount = 6_000_000L,
+            interestRate = 2.8,
+            type = SavingsType.HOUSING_SUBSCRIPTION,
+            hasMaturity = false,
+            taxType = TaxType.SKIPPED,
+        )
+        assertTrue(housing.isOpenEnded)
+        assertTrue(housing.usesAutoMonthlyAccrual)
+
+        val status = SavingsCalculator.status(housing, LocalDate.of(2026, 4, 10))
+        assertFalse(status.isMatured)
+        assertEquals(0L, status.daysToMaturity)
+        assertEquals(4, status.paidCount)
+        assertEquals(4, status.totalCount)
+        assertEquals(400_000L, status.estimatedPrincipal)
+        assertEquals(400_000.0 / 6_000_000.0, status.progress, 1e-12)
+        assertEquals(LocalDate.of(2026, 5, 10), status.nextDepositDate)
+
+        val zeroMonthly = SavingsCalculator.status(housing.copy(monthlyAmount = 0L), LocalDate.of(2026, 4, 10))
+        assertNull(zeroMonthly.nextDepositDate)
+    }
+
+    @Test
+    fun estimateFinalAmount_andEstimateDepositFinalAmount_supportTaxRatesAndBenefits() {
+        assertEquals(
+            12_264_712L,
+            SavingsCalculator.estimateFinalAmount(1_000_000L, 4.5, 12, taxRate = SavingsCalculator.PREFERENTIAL_TAX_RATE),
+        )
+        assertEquals(
+            20_328_750L,
+            SavingsCalculator.estimateFinalAmount(500_000L, 4.5, 36, taxRate = 0.0, monthlyBenefit = 30_000L),
+        )
+        assertEquals(
+            10_296_100L,
+            SavingsCalculator.estimateDepositFinalAmount(
+                principal = 10_000_000L,
+                annualRatePercent = 3.5,
+                startDate = LocalDate.of(2026, 1, 10),
+                maturityDate = LocalDate.of(2027, 1, 10),
+            ),
+        )
+        assertEquals(
+            10_158_375L,
+            SavingsCalculator.estimateDepositFinalAmount(
+                principal = 10_000_000L,
+                annualRatePercent = 3.5,
+                startDate = LocalDate.of(2026, 1, 31),
+                maturityDate = LocalDate.of(2026, 7, 31),
+                taxRate = SavingsCalculator.PREFERENTIAL_TAX_RATE,
+            ),
+        )
+        assertEquals(
+            10_100_000L,
+            SavingsCalculator.estimateDepositFinalAmount(
+                principal = 10_000_000L,
+                annualRatePercent = 3.65,
+                startDate = LocalDate.of(2026, 1, 1),
+                maturityDate = LocalDate.of(2026, 4, 11),
+                taxRate = 0.0,
+            ),
+        )
+        assertEquals(
+            10_000_000L,
+            SavingsCalculator.estimateDepositFinalAmount(
+                principal = 10_000_000L,
+                annualRatePercent = 3.5,
+                startDate = LocalDate.of(2026, 1, 10),
+                maturityDate = LocalDate.of(2026, 1, 10),
+            ),
+        )
+    }
+
+    @Test
+    fun json_omitsDefaultsForRegular_andRoundTripsExtendedFields() {
+        val regularEncoded = SavingsJson.encode(listOf(savings))
+        val regularObj = Json.parseToJsonElement(regularEncoded).jsonArray.first().jsonObject
+        assertEquals(9, regularObj.size)
+
+        val legacyJson =
+            """[{"id":"legacy","name":"구버전","startDate":"2026-01-10","maturityDate":"2027-01-10",""" +
+                """"currentAmount":100000,"currentAmountDate":"2026-01-10","monthlyAmount":100000,""" +
+                """"finalAmount":1220000,"interestRate":4.0}]"""
+        val decodedLegacy = SavingsJson.decode(legacyJson).single()
+        assertEquals(SavingsType.REGULAR_INSTALLMENT, decodedLegacy.type)
+        assertEquals(FreeDepositMode.DIRECT, decodedLegacy.freeDepositMode)
+        assertEquals(TaxType.STANDARD, decodedLegacy.taxType)
+        assertTrue(decodedLegacy.hasMaturity)
+        assertEquals(0L, decodedLegacy.monthlyBenefit)
+
+        val extended = listOf(
+            savings.copy(
+                id = "youth-1",
+                type = SavingsType.YOUTH_POLICY,
+                taxType = TaxType.TAX_EXEMPT,
+                monthlyBenefit = 30_000L,
+            ),
+            savings.copy(
+                id = "free-1",
+                type = SavingsType.FREE_INSTALLMENT,
+                freeDepositMode = FreeDepositMode.SCHEDULED,
+                taxType = TaxType.PREFERENTIAL,
+            ),
+            savings.copy(
+                id = "housing-1",
+                type = SavingsType.HOUSING_SUBSCRIPTION,
+                hasMaturity = false,
+                taxType = TaxType.SKIPPED,
+            ),
+        )
+        assertEquals(extended, SavingsJson.decode(SavingsJson.encode(extended)))
     }
 }
