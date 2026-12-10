@@ -1,0 +1,224 @@
+require "fileutils"
+
+ANDROID_DIR = File.expand_path("..", __dir__)
+OUTPUT_DIR = File.join(ANDROID_DIR, "build", "fastlane")
+
+default_platform(:android)
+
+def non_empty(value)
+  str = value.to_s.strip
+  str.empty? ? nil : str
+end
+
+def resolve_version_name(options)
+  value = non_empty(options[:version_name] || ENV["VERSION_NAME"])
+  return nil if value.nil?
+  UI.user_error!("잘못된 version_name 값입니다: #{value} (/\\A[0-9A-Za-z._+-]+\\z/ 형태여야 합니다)") unless value =~ /\A[0-9A-Za-z._+-]+\z/
+  value
+end
+
+def resolve_version_code(options)
+  value = non_empty(options[:version_code] || ENV["VERSION_CODE"])
+  return nil if value.nil?
+  unless value =~ /\A[1-9]\d*\z/ && value.to_i <= 2_100_000_000
+    UI.user_error!("잘못된 version_code 값입니다: #{value} (1..2100000000 범위의 양의 정수여야 합니다)")
+  end
+  value
+end
+
+def gradle_version_properties(options)
+  props = {}
+  version_name = resolve_version_name(options)
+  version_code = resolve_version_code(options)
+  props["versionName"] = version_name if version_name
+  props["versionCode"] = version_code if version_code
+  props
+end
+
+def display_version(options)
+  resolve_version_name(options) || "1.0.0"
+end
+
+def skip_tests?(options)
+  raw = options.key?(:skip_tests) ? options[:skip_tests] : ENV["SKIP_TESTS"]
+  raw == true || raw.to_s.strip.downcase == "true"
+end
+
+def signing_configured?
+  props = {}
+  props_file = File.join(ANDROID_DIR, "keystore.properties")
+  if File.file?(props_file)
+    File.foreach(props_file) do |line|
+      stripped = line.strip
+      next if stripped.empty? || stripped.start_with?("#", "!")
+
+      key, val = stripped.split("=", 2)
+      next if key.nil? || val.nil?
+
+      props[key.strip] = val.strip
+    end
+  end
+
+  store_file = non_empty(props["storeFile"]) || non_empty(ENV["ANDROID_KEYSTORE_FILE"])
+  return false unless store_file && File.file?(File.expand_path(store_file, ANDROID_DIR))
+
+  [
+    ["storePassword", "ANDROID_KEYSTORE_PASSWORD"],
+    ["keyAlias", "ANDROID_KEY_ALIAS"],
+    ["keyPassword", "ANDROID_KEY_PASSWORD"]
+  ].all? do |prop_key, env_key|
+    !(non_empty(props[prop_key]) || non_empty(ENV[env_key])).nil?
+  end
+end
+
+def copy_output(src_path, dest_name)
+  UI.user_error!("빌드 산출물을 찾을 수 없습니다: #{src_path}") unless src_path && File.file?(src_path)
+
+  FileUtils.mkdir_p(OUTPUT_DIR)
+  dest_path = File.expand_path(dest_name, OUTPUT_DIR)
+  unless dest_path.start_with?(File.expand_path(OUTPUT_DIR) + File::SEPARATOR)
+    UI.user_error!("출력 디렉터리 밖으로 나가는 산출물 이름입니다: #{dest_name}")
+  end
+  FileUtils.cp(src_path, dest_path)
+  UI.success("산출물 저장: #{dest_path}")
+  dest_path
+end
+
+platform :android do
+  desc "Android JVM 단위 테스트를 실행합니다."
+  lane :test do
+    gradle(
+      task: "testDebugUnitTest",
+      project_dir: ANDROID_DIR,
+      flags: "--stacktrace"
+    )
+  end
+
+  desc "단위 테스트 후 디버그 APK를 빌드합니다."
+  lane :build_debug do |options|
+    props = gradle_version_properties(options)
+    version = display_version(options)
+    test unless skip_tests?(options)
+
+    gradle(
+      task: "assembleDebug",
+      project_dir: ANDROID_DIR,
+      properties: props,
+      flags: "--stacktrace"
+    )
+
+    context_apk = lane_context[SharedValues::GRADLE_APK_OUTPUT_PATH]
+    default_apk = File.join(ANDROID_DIR, "app", "build", "outputs", "apk", "debug", "app-debug.apk")
+    src = (context_apk && File.file?(context_apk)) ? context_apk : default_apk
+    copy_output(src, "SavingsWidget-v#{version}-debug.apk")
+  end
+
+  desc "단위 테스트 후 릴리스 APK 및/또는 AAB를 빌드합니다."
+  lane :build_release do |options|
+    format = (non_empty(options[:format] || ENV["ANDROID_FORMAT"]) || "both").downcase
+    unless ["both", "apk", "aab"].include?(format)
+      UI.user_error!("지원하지 않는 format 값입니다: #{format} (both, apk, aab 중 하나여야 합니다)")
+    end
+
+    props = gradle_version_properties(options)
+    version = display_version(options)
+    test unless skip_tests?(options)
+
+    signed = signing_configured?
+    if signed
+      UI.message("릴리스 서명 구성을 확인했습니다. 서명된 산출물을 생성합니다.")
+    else
+      UI.important("릴리스 서명 정보가 없어 미서명(unsigned) 산출물로 빌드합니다.")
+    end
+
+    result = { apk: nil, aab: nil, mapping: nil }
+
+    if ["both", "apk"].include?(format)
+      gradle(
+        task: "assembleRelease",
+        project_dir: ANDROID_DIR,
+        properties: props,
+        flags: "--stacktrace"
+      )
+
+      apk_dir = File.join(ANDROID_DIR, "app", "build", "outputs", "apk", "release")
+      signed_apk = File.join(apk_dir, "app-release.apk")
+      unsigned_apk = File.join(apk_dir, "app-release-unsigned.apk")
+      context_apk = lane_context[SharedValues::GRADLE_APK_OUTPUT_PATH]
+
+      if signed && File.file?(signed_apk)
+        apk_src = signed_apk
+        apk_name = "SavingsWidget-v#{version}-release.apk"
+      elsif File.file?(unsigned_apk)
+        apk_src = unsigned_apk
+        apk_name = "SavingsWidget-v#{version}-release-unsigned.apk"
+      elsif context_apk && File.file?(context_apk)
+        apk_src = context_apk
+        apk_name = signed ? "SavingsWidget-v#{version}-release.apk" : "SavingsWidget-v#{version}-release-unsigned.apk"
+      else
+        apk_src = Dir.glob(File.join(apk_dir, "*.apk")).first
+        apk_name = signed ? "SavingsWidget-v#{version}-release.apk" : "SavingsWidget-v#{version}-release-unsigned.apk"
+      end
+
+      result[:apk] = copy_output(apk_src, apk_name)
+    end
+
+    if ["both", "aab"].include?(format)
+      gradle(
+        task: "bundleRelease",
+        project_dir: ANDROID_DIR,
+        properties: props,
+        flags: "--stacktrace"
+      )
+
+      aab_dir = File.join(ANDROID_DIR, "app", "build", "outputs", "bundle", "release")
+      default_aab = File.join(aab_dir, "app-release.aab")
+      context_aab = lane_context[SharedValues::GRADLE_AAB_OUTPUT_PATH]
+
+      aab_src = if File.file?(default_aab)
+                  default_aab
+                elsif context_aab && File.file?(context_aab)
+                  context_aab
+                else
+                  Dir.glob(File.join(aab_dir, "*.aab")).first
+                end
+
+      aab_name = signed ? "SavingsWidget-v#{version}-release.aab" : "SavingsWidget-v#{version}-release-unsigned.aab"
+      result[:aab] = copy_output(aab_src, aab_name)
+    end
+
+    mapping_src = File.join(ANDROID_DIR, "app", "build", "outputs", "mapping", "release", "mapping.txt")
+    if File.file?(mapping_src)
+      result[:mapping] = copy_output(mapping_src, "SavingsWidget-v#{version}-mapping.txt")
+    end
+
+    result
+  end
+
+  desc "서명된 릴리스 AAB를 빌드하여 Google Play에 업로드합니다."
+  lane :deploy_play do |options|
+    unless signing_configured?
+      UI.user_error!("Google Play 업로드를 위해서는 Android 릴리스 서명 설정(keystore.properties 또는 ANDROID_KEYSTORE_* 환경변수)이 필요합니다.")
+    end
+
+    json_key = non_empty(options[:json_key] || ENV["GOOGLE_PLAY_JSON_KEY_FILE"])
+    unless json_key && File.file?(json_key)
+      UI.user_error!("Google Play 서비스 계정 JSON 키 파일을 찾을 수 없습니다: #{json_key || '(미지정)'}")
+    end
+
+    result = build_release(options.merge(format: "aab"))
+    track = non_empty(options[:track] || ENV["PLAY_TRACK"]) || "internal"
+
+    upload_params = {
+      track: track,
+      aab: result[:aab],
+      json_key: json_key,
+      skip_upload_metadata: true,
+      skip_upload_images: true,
+      skip_upload_screenshots: true
+    }
+    upload_params[:mapping] = result[:mapping] if result[:mapping] && File.file?(result[:mapping])
+
+    upload_to_play_store(upload_params)
+  end
+end

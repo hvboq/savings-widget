@@ -1,3 +1,4 @@
+import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -14,15 +15,59 @@ android {
     defaultConfig {
         applicationId = "com.hvboq.savingswidget"
         minSdk = 26
-        targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        targetSdk = 37
+        val rawVersionCode = project.findProperty("versionCode")?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        versionCode = if (rawVersionCode == null) {
+            1
+        } else {
+            rawVersionCode.toIntOrNull()?.takeIf { it in 1..2_100_000_000 }
+                ?: error("Invalid versionCode property: '$rawVersionCode' (must be in 1..2100000000)")
+        }
+        versionName = project.findProperty("versionName")?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    val keystorePropertiesFile = rootProject.file("keystore.properties")
+    val keystoreProperties = Properties().apply {
+        if (keystorePropertiesFile.isFile) {
+            keystorePropertiesFile.inputStream().use { load(it) }
+        }
+    }
+    fun resolveSigningValue(propertyKey: String, envKey: String): String? =
+        keystoreProperties.getProperty(propertyKey)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: System.getenv(envKey)?.trim()?.takeIf { it.isNotEmpty() }
+
+    val storeFilePath = resolveSigningValue("storeFile", "ANDROID_KEYSTORE_FILE")
+    val storePasswordValue = resolveSigningValue("storePassword", "ANDROID_KEYSTORE_PASSWORD")
+    val keyAliasValue = resolveSigningValue("keyAlias", "ANDROID_KEY_ALIAS")
+    val keyPasswordValue = resolveSigningValue("keyPassword", "ANDROID_KEY_PASSWORD")
+    val hasReleaseKeystore = storeFilePath != null &&
+        storePasswordValue != null &&
+        keyAliasValue != null &&
+        keyPasswordValue != null
+
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            val resolvedStoreFile = rootProject.file(storeFilePath!!)
+            require(resolvedStoreFile.isFile) { "Release keystore file not found: $resolvedStoreFile" }
+            create("release") {
+                storeFile = resolvedStoreFile
+                storePassword = storePasswordValue
+                keyAlias = keyAliasValue
+                keyPassword = keyPasswordValue
+            }
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            if (hasReleaseKeystore) {
+                signingConfig = signingConfigs.getByName("release")
+            } else {
+                signingConfig = null
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

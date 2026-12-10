@@ -1,0 +1,411 @@
+name: Fastlane Build & Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "빌드할 플랫폼"
+        type: choice
+        default: all
+        options:
+          - all
+          - android
+          - ios
+      android_build_type:
+        description: "Android 빌드 유형"
+        type: choice
+        default: release
+        options:
+          - release
+          - debug
+      android_format:
+        description: "Android 릴리스 산출물 형식"
+        type: choice
+        default: both
+        options:
+          - both
+          - apk
+          - aab
+      ios_export_method:
+        description: "iOS 서명 배포 방식"
+        type: choice
+        default: app-store
+        options:
+          - app-store
+          - ad-hoc
+          - development
+      version_name:
+        description: "버전 이름 (예: 1.2.0, 비우면 태그 또는 기본값 사용)"
+        type: string
+        default: ""
+      build_number:
+        description: "빌드 번호 (정수, 비우면 github.run_number 사용)"
+        type: string
+        default: ""
+      deploy:
+        description: "스토어 업로드 여부"
+        type: choice
+        default: none
+        options:
+          - none
+          - store
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fastlane-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  android:
+    name: Android Fastlane Build
+    if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'android'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          working-directory: android
+          bundler-cache: true
+
+      - name: Resolve version and build options
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+          INPUT_ANDROID_BUILD_TYPE: ${{ inputs.android_build_type }}
+          INPUT_ANDROID_FORMAT: ${{ inputs.android_format }}
+          INPUT_DEPLOY: ${{ inputs.deploy }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          version_name="${INPUT_VERSION_NAME:-}"
+          if [ -z "$version_name" ] && [ "$EVENT_NAME" = "push" ]; then
+            version_name="${REF_NAME#v}"
+          fi
+          if [ -n "$version_name" ] && ! [[ "$version_name" =~ ^[0-9A-Za-z._+-]+$ ]]; then
+            echo "::error::유효하지 않은 version_name입니다: $version_name"
+            exit 1
+          fi
+
+          build_number="${INPUT_BUILD_NUMBER:-$RUN_NUMBER}"
+          if ! [[ "$build_number" =~ ^[1-9][0-9]*$ ]] || [ "${#build_number}" -gt 10 ] || [ "$build_number" -gt 2100000000 ]; then
+            echo "::error::build_number는 1..2100000000 범위의 양의 정수여야 합니다: $build_number"
+            exit 1
+          fi
+
+          android_build_type="${INPUT_ANDROID_BUILD_TYPE:-release}"
+          android_format="${INPUT_ANDROID_FORMAT:-both}"
+          deploy_mode="${INPUT_DEPLOY:-none}"
+          if [ "$deploy_mode" = "store" ] && [ "$android_build_type" != "release" ]; then
+            echo "::error::Google Play 업로드에는 android_build_type=release가 필요합니다."
+            exit 1
+          fi
+
+          {
+            echo "VERSION_NAME=${version_name}"
+            echo "VERSION_CODE=${build_number}"
+            echo "ANDROID_BUILD_TYPE=${android_build_type}"
+            echo "ANDROID_FORMAT=${android_format}"
+            echo "DEPLOY_MODE=${deploy_mode}"
+          } >> "$GITHUB_ENV"
+
+      - name: Prepare optional signing and Play Store credentials
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          GOOGLE_PLAY_JSON_KEY_BASE64: ${{ secrets.GOOGLE_PLAY_JSON_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          keystore_count=0
+          [ -n "$ANDROID_KEYSTORE_BASE64" ] && keystore_count=$((keystore_count + 1))
+          [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && keystore_count=$((keystore_count + 1))
+          [ -n "$ANDROID_KEY_ALIAS" ] && keystore_count=$((keystore_count + 1))
+          [ -n "$ANDROID_KEY_PASSWORD" ] && keystore_count=$((keystore_count + 1))
+
+          if [ "$keystore_count" -gt 0 ] && [ "$keystore_count" -lt 4 ]; then
+            echo "::error::Android 릴리스 서명 시크릿 4개(ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD)가 일부만 설정되었습니다."
+            exit 1
+          fi
+
+          if [ "$DEPLOY_MODE" = "store" ]; then
+            if [ "$keystore_count" -lt 4 ]; then
+              echo "::error::Google Play 업로드를 위해서는 Android 릴리스 서명 시크릿 4개가 모두 필요합니다."
+              exit 1
+            fi
+            if [ -z "$GOOGLE_PLAY_JSON_KEY_BASE64" ]; then
+              echo "::error::Google Play 업로드를 위해서는 GOOGLE_PLAY_JSON_KEY_BASE64 시크릿이 필요합니다."
+              exit 1
+            fi
+          fi
+
+          if [ "$keystore_count" -eq 4 ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "${RUNNER_TEMP}/release.jks"
+            if [ ! -s "${RUNNER_TEMP}/release.jks" ]; then
+              echo "::error::디코딩된 Android 키스토어가 비어 있습니다."
+              exit 1
+            fi
+            chmod 600 "${RUNNER_TEMP}/release.jks"
+            echo "ANDROID_KEYSTORE_FILE=${RUNNER_TEMP}/release.jks" >> "$GITHUB_ENV"
+          elif [ "$ANDROID_BUILD_TYPE" = "release" ]; then
+            echo "::notice::Android 릴리스 서명 시크릿이 없어 미서명(unsigned) 빌드로 진행합니다."
+          fi
+
+          if [ "$DEPLOY_MODE" = "store" ]; then
+            printf '%s' "$GOOGLE_PLAY_JSON_KEY_BASE64" | tr -d '\r\n ' | base64 -d > "${RUNNER_TEMP}/play-key.json"
+            if [ ! -s "${RUNNER_TEMP}/play-key.json" ]; then
+              echo "::error::디코딩된 Google Play 서비스 계정 키가 비어 있습니다."
+              exit 1
+            fi
+            chmod 600 "${RUNNER_TEMP}/play-key.json"
+            echo "GOOGLE_PLAY_JSON_KEY_FILE=${RUNNER_TEMP}/play-key.json" >> "$GITHUB_ENV"
+          fi
+
+      - name: Test and build with Fastlane
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ "$ANDROID_BUILD_TYPE" = "debug" ]; then
+            bundle exec fastlane build_debug
+          elif [ "$DEPLOY_MODE" = "store" ]; then
+            bundle exec fastlane deploy_play
+          else
+            bundle exec fastlane build_release
+          fi
+
+      - name: Clean up temporary credentials
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/release.jks" "${RUNNER_TEMP}/play-key.json"
+
+      - name: Upload Android test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-fastlane-test-reports
+          path: android/app/build/reports/tests/
+          if-no-files-found: ignore
+
+      - name: Upload Android build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-fastlane-build
+          path: |
+            android/build/fastlane/*.apk
+            android/build/fastlane/*.aab
+            android/build/fastlane/*-mapping.txt
+          if-no-files-found: error
+
+  ios:
+    name: iOS Fastlane Build
+    if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'ios'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          working-directory: ios
+          bundler-cache: true
+
+      - name: Install XcodeGen
+        run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+
+      - name: Resolve version and build options
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+          INPUT_IOS_EXPORT_METHOD: ${{ inputs.ios_export_method }}
+          INPUT_DEPLOY: ${{ inputs.deploy }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          version_name="${INPUT_VERSION_NAME:-}"
+          if [ -z "$version_name" ] && [ "$EVENT_NAME" = "push" ]; then
+            version_name="${REF_NAME#v}"
+          fi
+          if [ -n "$version_name" ] && ! [[ "$version_name" =~ ^[0-9A-Za-z._+-]+$ ]]; then
+            echo "::error::유효하지 않은 version_name입니다: $version_name"
+            exit 1
+          fi
+
+          build_number="${INPUT_BUILD_NUMBER:-$RUN_NUMBER}"
+          if ! [[ "$build_number" =~ ^[1-9][0-9]*$ ]] || [ "${#build_number}" -gt 10 ] || [ "$build_number" -gt 2100000000 ]; then
+            echo "::error::build_number는 1..2100000000 범위의 양의 정수여야 합니다: $build_number"
+            exit 1
+          fi
+
+          ios_export_method="${INPUT_IOS_EXPORT_METHOD:-app-store}"
+          deploy_mode="${INPUT_DEPLOY:-none}"
+          if [ "$deploy_mode" = "store" ] && [ "$ios_export_method" != "app-store" ]; then
+            echo "::error::App Store 업로드는 ios_export_method=app-store만 지원합니다."
+            exit 1
+          fi
+
+          {
+            echo "VERSION_NAME=${version_name}"
+            echo "BUILD_NUMBER=${build_number}"
+            echo "IOS_EXPORT_METHOD=${ios_export_method}"
+            echo "DEPLOY_MODE=${deploy_mode}"
+          } >> "$GITHUB_ENV"
+
+      - name: Test and build with Fastlane
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          ITC_TEAM_ID: ${{ secrets.ITC_TEAM_ID }}
+          FASTLANE_ITC_TEAM_ID: ${{ secrets.ITC_TEAM_ID }}
+          IOS_CERTIFICATE_BASE64: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_APP_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_APP_PROVISIONING_PROFILE_BASE64 }}
+          IOS_APP_PROVISIONING_PROFILE_NAME: ${{ secrets.IOS_APP_PROVISIONING_PROFILE_NAME }}
+          IOS_WIDGET_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_WIDGET_PROVISIONING_PROFILE_BASE64 }}
+          IOS_WIDGET_PROVISIONING_PROFILE_NAME: ${{ secrets.IOS_WIDGET_PROVISIONING_PROFILE_NAME }}
+          MATCH_GIT_URL: ${{ secrets.MATCH_GIT_URL }}
+          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+          MATCH_GIT_BASIC_AUTHORIZATION: ${{ secrets.MATCH_GIT_BASIC_AUTHORIZATION }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+        run: |
+          set -euo pipefail
+          manual_count=0
+          [ -n "${IOS_CERTIFICATE_BASE64:-}" ] && manual_count=$((manual_count + 1))
+          [ -n "${IOS_APP_PROVISIONING_PROFILE_BASE64:-}" ] && manual_count=$((manual_count + 1))
+          [ -n "${IOS_WIDGET_PROVISIONING_PROFILE_BASE64:-}" ] && manual_count=$((manual_count + 1))
+
+          if [ "$manual_count" -gt 0 ] && [ "$manual_count" -lt 3 ]; then
+            echo "::error::iOS 수동 서명 시크릿 3개(IOS_CERTIFICATE_BASE64, IOS_APP_PROVISIONING_PROFILE_BASE64, IOS_WIDGET_PROVISIONING_PROFILE_BASE64)가 일부만 설정되었습니다."
+            exit 1
+          fi
+
+          has_manual=false
+          if [ "$manual_count" -eq 3 ]; then
+            has_manual=true
+          fi
+
+          asc_count=0
+          [ -n "${ASC_KEY_ID:-}" ] && asc_count=$((asc_count + 1))
+          [ -n "${ASC_ISSUER_ID:-}" ] && asc_count=$((asc_count + 1))
+          [ -n "${ASC_KEY_CONTENT:-}" ] && asc_count=$((asc_count + 1))
+
+          if [ "$asc_count" -gt 0 ] && [ "$asc_count" -lt 3 ]; then
+            echo "::error::App Store Connect API 키 시크릿 3개(ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_CONTENT)가 일부만 설정되었습니다."
+            exit 1
+          fi
+
+          has_match=false
+          if [ -n "${MATCH_GIT_URL:-}" ]; then
+            has_match=true
+          elif [ -n "${MATCH_PASSWORD:-}" ] || [ -n "${MATCH_GIT_BASIC_AUTHORIZATION:-}" ]; then
+            echo "::error::iOS Match 서명 시크릿이 일부만 설정되었습니다. MATCH_GIT_URL 없이 MATCH_PASSWORD 또는 MATCH_GIT_BASIC_AUTHORIZATION만 설정할 수 없습니다."
+            exit 1
+          fi
+
+          if [ "$has_manual" != "true" ] && [ "$has_match" = "true" ] && [ -z "${MATCH_PASSWORD:-}" ]; then
+            echo "::error::iOS Match 서명을 위해서는 MATCH_PASSWORD 시크릿이 필요합니다."
+            exit 1
+          fi
+
+          if [ "${DEPLOY_MODE:-none}" = "store" ]; then
+            if [ "$asc_count" -lt 3 ]; then
+              echo "::error::TestFlight 업로드를 위해서는 App Store Connect API 키 시크릿(ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_CONTENT)이 필요합니다."
+              exit 1
+            fi
+            if [ "$has_manual" != "true" ] && [ "$has_match" != "true" ]; then
+              echo "::error::TestFlight 업로드를 위해서는 수동 서명 또는 Match 서명 시크릿이 필요합니다."
+              exit 1
+            fi
+          fi
+
+          if [ "$DEPLOY_MODE" = "store" ]; then
+            bundle exec fastlane deploy_testflight
+          elif [ "$has_manual" = "true" ] || [ "$has_match" = "true" ]; then
+            bundle exec fastlane build_release
+          else
+            echo "::notice::iOS 서명 시크릿이 없어 미서명(unsigned) xcarchive 빌드로 진행합니다."
+            bundle exec fastlane build_unsigned
+          fi
+
+      - name: Upload iOS test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-fastlane-test-reports
+          path: ios/build/fastlane/test_output/
+          if-no-files-found: ignore
+
+      - name: Upload iOS build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-fastlane-build
+          path: |
+            ios/build/fastlane/*.ipa
+            ios/build/fastlane/*.dSYM.zip
+            ios/build/fastlane/*.xcarchive.zip
+          if-no-files-found: error
+
+  github-release:
+    name: Publish GitHub Release
+    needs: [android, ios]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-fastlane-build
+          path: dist/android
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ios-fastlane-build
+          path: dist/ios
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(find dist -type f | sort)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::릴리스에 업로드할 아티팩트가 없습니다."
+            exit 1
+          fi
+
+          if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG_NAME" "${files[@]}" --title "$TAG_NAME" --generate-notes --repo "$GITHUB_REPOSITORY"
+          fi

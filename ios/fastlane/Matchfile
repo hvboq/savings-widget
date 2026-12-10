@@ -1,0 +1,9 @@
+git_url(ENV["MATCH_GIT_URL"]) if ENV["MATCH_GIT_URL"] && !ENV["MATCH_GIT_URL"].empty?
+storage_mode("git")
+type("appstore")
+app_identifier([
+  "com.hvboq.savingswidget",
+  "com.hvboq.savingswidget.widget"
+])
+username(ENV["APPLE_ID"]) if ENV["APPLE_ID"] && !ENV["APPLE_ID"].empty?
+team_id(ENV["IOS_TEAM_ID"]) if ENV["IOS_TEAM_ID"] && !ENV["IOS_TEAM_ID"].empty?

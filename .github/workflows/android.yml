@@ -36,14 +36,21 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v6
-      - name: Unit tests & debug APK
-        run: ./gradlew --stacktrace testDebugUnitTest assembleDebug
+      - name: Unit tests, debug APK, androidTest compile & lint
+        run: ./gradlew --stacktrace testDebugUnitTest assembleDebug compileDebugAndroidTestKotlin lintDebug
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: android-unit-test-reports
           path: android/app/build/reports/tests/
+          if-no-files-found: ignore
+      - name: Upload lint reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-lint-reports
+          path: android/app/build/reports/lint-results-debug.*
           if-no-files-found: ignore
       - name: Upload debug APK
         uses: actions/upload-artifact@v7
