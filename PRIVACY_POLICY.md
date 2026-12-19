@@ -24,7 +24,7 @@
 - 앱을 기기에서 삭제하거나 기기의 앱 데이터를 초기화하면 저장된 모든 데이터가 즉시 영구 삭제됩니다.
 
 ### 4. 문의처
-- 개인정보 관련 문의: `<YOUR_SUPPORT_EMAIL>` 또는 `<YOUR_REPOSITORY_URL>`
+- 개인정보 관련 문의: `<YOUR_SUPPORT_EMAIL>` 또는 https://github.com/hvboq/savings-widget
 
 ---
 
@@ -48,4 +48,4 @@
 - Clearing app storage or uninstalling the app permanently removes all locally stored data.
 
 ### 4. Contact
-- Privacy inquiries: `<YOUR_SUPPORT_EMAIL>` or `<YOUR_REPOSITORY_URL>`
+- Privacy inquiries: `<YOUR_SUPPORT_EMAIL>` or https://github.com/hvboq/savings-widget

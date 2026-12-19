@@ -526,4 +526,11 @@ final class SavingsAppFeaturesTests: XCTestCase {
         XCTAssertEqual(summary.nextMaturity, CalendarDate(2026, 7, 1))
         XCTAssertNil(PortfolioSummary([openSnapshot], today: today).nextMaturity)
     }
+
+    @MainActor func testDeletionDisplayNameStripsControlAndUnicodeBidi() {
+        let spoofed = makeSavings(id: "bidi-1", name: " \u{202E}청년\u{2066} 적금\u{200F}\u{061C}\n ", current: 0)
+        XCTAssertEqual(SavingsListView.deletionDisplayName(for: spoofed), "청년 적금")
+        let onlyBidi = makeSavings(id: "bidi-2", name: "\u{202E}\u{2066}\u{200F}\u{061C}\u{0000}\u{0085}", current: 0)
+        XCTAssertEqual(SavingsListView.deletionDisplayName(for: onlyBidi), "적금")
+    }
 }

@@ -469,4 +469,157 @@ final class SavingsCalculatorTests: XCTestCase {
         huge.monthlyAmount = 1_000_000
         XCTAssertEqual(SavingsCalculator.status(huge, CalendarDate(2026, 6, 10)).estimatedPrincipal, .max)
     }
+
+    func testArithmeticBoundariesAndNonFiniteRatesSaturateWithoutOverflow() {
+        // 적립식: 음수·비유한 이율·세율 경계 및 Int64 오버플로 포화
+        XCTAssertEqual(SavingsCalculator.estimateFinalAmount(-100_000, 4.5, 12), 0)
+        XCTAssertEqual(SavingsCalculator.estimateFinalAmount(100_000, 4.5, -12), 0)
+        XCTAssertEqual(SavingsCalculator.estimateFinalAmount(100_000, .nan, 12), 1_200_000)
+        XCTAssertEqual(SavingsCalculator.estimateFinalAmount(100_000, .infinity, 12), 1_200_000)
+        XCTAssertEqual(SavingsCalculator.estimateFinalAmount(100_000, -.infinity, 12), 1_200_000)
+        XCTAssertEqual(SavingsCalculator.estimateFinalAmount(100_000, -5.0, 12), 1_200_000)
+        XCTAssertEqual(SavingsCalculator.estimateFinalAmount(100_000, 4.5, 12, taxRate: .nan), 1_200_000)
+        XCTAssertEqual(SavingsCalculator.estimateFinalAmount(100_000, 4.5, 12, taxRate: .infinity), 1_200_000)
+        XCTAssertEqual(SavingsCalculator.estimateFinalAmount(100_000, 4.5, 12, taxRate: -.infinity), 1_200_000)
+        XCTAssertEqual(SavingsCalculator.estimateFinalAmount(100_000, 4.5, 12, taxRate: 2.0), 1_200_000)
+        XCTAssertEqual(
+            SavingsCalculator.estimateFinalAmount(100_000, 4.5, 12, taxRate: -1.0),
+            SavingsCalculator.estimateFinalAmount(100_000, 4.5, 12, taxRate: 0.0)
+        )
+        XCTAssertEqual(SavingsCalculator.estimateFinalAmount(Int64.max / 2, 4.5, 12), .max)
+
+        // 정기예금: 음수·비유한 이율·세율 경계 및 Int64 오버플로 포화
+        let dStart = CalendarDate(2026, 1, 10)
+        let dEnd = CalendarDate(2027, 1, 10)
+        XCTAssertEqual(SavingsCalculator.estimateDepositFinalAmount(-100, 3.5, startDate: dStart, maturityDate: dEnd), 0)
+        XCTAssertEqual(SavingsCalculator.estimateDepositFinalAmount(10_000_000, .nan, startDate: dStart, maturityDate: dEnd), 10_000_000)
+        XCTAssertEqual(SavingsCalculator.estimateDepositFinalAmount(10_000_000, .infinity, startDate: dStart, maturityDate: dEnd), 10_000_000)
+        XCTAssertEqual(SavingsCalculator.estimateDepositFinalAmount(10_000_000, -.infinity, startDate: dStart, maturityDate: dEnd), 10_000_000)
+        XCTAssertEqual(SavingsCalculator.estimateDepositFinalAmount(10_000_000, -3.5, startDate: dStart, maturityDate: dEnd), 10_000_000)
+        XCTAssertEqual(SavingsCalculator.estimateDepositFinalAmount(10_000_000, 3.5, startDate: dStart, maturityDate: dEnd, taxRate: .nan), 10_000_000)
+        XCTAssertEqual(SavingsCalculator.estimateDepositFinalAmount(10_000_000, 3.5, startDate: dStart, maturityDate: dEnd, taxRate: 2.0), 10_000_000)
+        XCTAssertEqual(
+            SavingsCalculator.estimateDepositFinalAmount(10_000_000, 3.5, startDate: dStart, maturityDate: dEnd, taxRate: -1.0),
+            SavingsCalculator.estimateDepositFinalAmount(10_000_000, 3.5, startDate: dStart, maturityDate: dEnd, taxRate: 0.0)
+        )
+        XCTAssertEqual(SavingsCalculator.estimateDepositFinalAmount(Int64.max - 10, 10.0, startDate: dStart, maturityDate: dEnd), .max)
+
+        // status() 오버플로 포화 및 음수 원금 이자 차감 포화
+        var overflowItem = savings
+        overflowItem.currentAmount = Int64.max - 100
+        overflowItem.currentAmountDate = CalendarDate(2026, 1, 10)
+        overflowItem.monthlyAmount = 1_000_000
+        let overflowStatus = SavingsCalculator.status(overflowItem, CalendarDate(2026, 6, 10))
+        XCTAssertEqual(overflowStatus.estimatedPrincipal, .max)
+        XCTAssertEqual(overflowStatus.principalAtMaturity, .max)
+
+        var minPrincipalItem = savings
+        minPrincipalItem.type = .deposit
+        minPrincipalItem.currentAmount = .min
+        minPrincipalItem.finalAmount = .max
+        XCTAssertEqual(SavingsCalculator.status(minPrincipalItem, dStart).expectedInterest, .max)
+
+        // 극단 날짜 오버플로 방어 (트랩 없이 경계 클램핑·중단)
+        XCTAssertEqual(CalendarDate(2026, 1, 10).plusMonths(Int.max), CalendarDate.maxDate)
+        XCTAssertEqual(CalendarDate(2026, 1, 10).plusMonths(Int.min), CalendarDate.minDate)
+        XCTAssertEqual(CalendarDate(2026, 1, 10).plusDays(Int.max), CalendarDate.maxDate)
+        XCTAssertEqual(CalendarDate(2026, 1, 10).plusDays(Int.min), CalendarDate.minDate)
+        let maxStart = CalendarDate(CalendarDate.maxYear, 12, 31)
+        XCTAssertEqual(SavingsCalculator.openEndedDepositDates(maxStart), [maxStart])
+        XCTAssertTrue(SavingsCalculator.depositDates(maxStart, maxStart).isEmpty)
+    }
+
+    func testJsonRejectsLimitsDeepNestingDuplicateObjectKeysAndNegativeRate() {
+        // 항목 수(1,000건) 및 페이로드 크기(1 MiB) 상한 거부
+        let tooMany = (0..<(SavingsJson.maxItemCount + 1)).map { idx -> Savings in
+            var copy = savings
+            copy.id = "id-\(idx)"
+            return copy
+        }
+        XCTAssertEqual(SavingsJson.encode(tooMany), "")
+
+        let baseSingle = String(SavingsJson.encode([savings]).dropFirst().dropLast())
+        let tooManyRaw = "[" + (0..<(SavingsJson.maxItemCount + 1)).map { idx in
+            baseSingle.replacingOccurrences(of: #""id":"test""#, with: #""id":"id-\#(idx)""#)
+        }.joined(separator: ",") + "]"
+        XCTAssertLessThanOrEqual(tooManyRaw.utf8.count, SavingsJson.maxPayloadBytes)
+        XCTAssertNil(SavingsJson.decodeOrNil(tooManyRaw))
+        XCTAssertTrue(SavingsJson.decode(tooManyRaw).isEmpty)
+
+        var hugeNameItem = savings
+        hugeNameItem.name = String(repeating: "가", count: 400_000) // ~1.2 MB UTF-8
+        XCTAssertEqual(SavingsJson.encode([hugeNameItem]), "")
+        let oversizedRaw = "[" + String(repeating: " ", count: SavingsJson.maxPayloadBytes + 16) + "]"
+        XCTAssertNil(SavingsJson.decodeOrNil(oversizedRaw))
+        XCTAssertTrue(SavingsJson.decode(oversizedRaw).isEmpty)
+
+        // 20,000단 중첩 폭탄 및 maxNestingDepth 경계 검증
+        let nestingBomb = String(repeating: "[", count: 20_000) + String(repeating: "]", count: 20_000)
+        XCTAssertFalse(SavingsJson.validateJsonStructure(nestingBomb))
+        XCTAssertNil(SavingsJson.decodeOrNil(nestingBomb))
+        XCTAssertTrue(SavingsJson.decode(nestingBomb).isEmpty)
+
+        let allowedNested = "[" + String(baseSingle.dropLast()) + #","extra":"# +
+            String(repeating: "[", count: SavingsJson.maxNestingDepth - 2) + "1" +
+            String(repeating: "]", count: SavingsJson.maxNestingDepth - 2) + "}]"
+        XCTAssertTrue(SavingsJson.validateJsonStructure(allowedNested))
+        XCTAssertEqual(SavingsJson.decodeOrNil(allowedNested), [savings])
+        XCTAssertEqual(SavingsJson.decode(allowedNested), [savings])
+
+        let tooDeepNested = "[" + String(baseSingle.dropLast()) + #","extra":"# +
+            String(repeating: "[", count: SavingsJson.maxNestingDepth - 1) + "1" +
+            String(repeating: "]", count: SavingsJson.maxNestingDepth - 1) + "}]"
+        XCTAssertFalse(SavingsJson.validateJsonStructure(tooDeepNested))
+        XCTAssertNil(SavingsJson.decodeOrNil(tooDeepNested))
+        XCTAssertTrue(SavingsJson.decode(tooDeepNested).isEmpty)
+
+        // 후행 토큰·괄호 불일치·Unicode 이스케이프 중복 키 거부
+        XCTAssertFalse(SavingsJson.validateJsonStructure("[] []"))
+        XCTAssertNil(SavingsJson.decodeOrNil("[] []"))
+        XCTAssertFalse(SavingsJson.validateJsonStructure("[{]"))
+        XCTAssertNil(SavingsJson.decodeOrNil("[{]"))
+
+        let duplicateKeySameObj = "[" + baseSingle.replacingOccurrences(of: #""id":"test""#, with: #""id":"test","id":"other""#) + "]"
+        XCTAssertFalse(SavingsJson.validateJsonStructure(duplicateKeySameObj))
+        XCTAssertNil(SavingsJson.decodeOrNil(duplicateKeySameObj))
+        XCTAssertTrue(SavingsJson.decode(duplicateKeySameObj).isEmpty)
+
+        let escapedDuplicateKey = "[" + baseSingle.replacingOccurrences(of: #""id":"test""#, with: #""id":"test","\u0069d":"other""#) + "]"
+        XCTAssertFalse(SavingsJson.validateJsonStructure(escapedDuplicateKey))
+        XCTAssertNil(SavingsJson.decodeOrNil(escapedDuplicateKey))
+        XCTAssertTrue(SavingsJson.decode(escapedDuplicateKey).isEmpty)
+
+        // 음수 이율 인코딩·디코딩 거부
+        var negativeRate = savings
+        negativeRate.interestRate = -0.1
+        XCTAssertEqual(SavingsJson.encode([negativeRate]), "")
+        let negativeRateJson = SavingsJson.encode([savings]).replacingOccurrences(of: #""interestRate":4.5"#, with: #""interestRate":-0.1"#)
+        XCTAssertNil(SavingsJson.decodeOrNil(negativeRateJson))
+        XCTAssertTrue(SavingsJson.decode(negativeRateJson).isEmpty)
+    }
+
+    func testJsonStripsControlAndUnicodeBidiFromNameAndRejectsBidiInID() {
+        let bidiAndControl = "\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}\u{200E}\u{200F}\u{061C}\u{0000}\u{000A}\u{007F}\u{0085}\u{2028}\u{2029}"
+        var spoofed = savings
+        spoofed.name = "청년\(bidiAndControl)적금💰"
+        let encoded = SavingsJson.encode([spoofed])
+        XCTAssertEqual(SavingsJson.decode(encoded).first?.name, "청년적금💰")
+
+        let rawInjected = SavingsJson.encode([savings])
+            .replacingOccurrences(of: #""name":"청년 적금""#, with: #""name":"청년\u202e\u2066\u200f\u061c\u0085 적금""#)
+        XCTAssertEqual(SavingsJson.decode(rawInjected).first?.name, "청년 적금")
+
+        let bidiIDs = [
+            "id\u{202A}1", "id\u{202B}1", "id\u{202C}1", "id\u{202D}1", "id\u{202E}1",
+            "id\u{2066}1", "id\u{2067}1", "id\u{2068}1", "id\u{2069}1",
+            "id\u{200E}1", "id\u{200F}1", "id\u{061C}1",
+            "id\u{0085}1", "id\u{2028}1", "id\u{2029}1"
+        ]
+        for badID in bidiIDs {
+            XCTAssertFalse(Savings.isValidID(badID), badID)
+            var bad = savings
+            bad.id = badID
+            XCTAssertEqual(SavingsJson.encode([bad]), "", badID)
+        }
+    }
 }

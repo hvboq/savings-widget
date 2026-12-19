@@ -6,6 +6,7 @@ require "securerandom"
 require "shellwords"
 require "tempfile"
 require "tmpdir"
+require "uri"
 
 IOS_DIR = File.expand_path("..", __dir__)
 PROJECT_PATH = File.join(IOS_DIR, "SavingsWidget.xcodeproj")
@@ -26,7 +27,9 @@ end
 def resolve_version_name(options)
   value = non_empty(options[:version_name] || ENV["VERSION_NAME"])
   return nil if value.nil?
-  UI.user_error!("잘못된 version_name 값입니다: #{value} (/\\A[0-9A-Za-z._+-]+\\z/ 형태여야 합니다)") unless value =~ /\A[0-9A-Za-z._+-]+\z/
+  unless value =~ /\A[0-9A-Za-z][0-9A-Za-z._+-]{0,63}\z/ && !value.include?("..")
+    UI.user_error!("잘못된 version_name 값입니다. (최대 64자, 영숫자로 시작하는 [0-9A-Za-z._+-] 형식이어야 합니다)")
+  end
   value
 end
 
@@ -34,7 +37,7 @@ def resolve_build_number(options)
   value = non_empty(options[:build_number] || ENV["BUILD_NUMBER"])
   return nil if value.nil?
   unless value =~ /\A[1-9]\d*\z/ && value.to_i <= 2_100_000_000
-    UI.user_error!("잘못된 build_number 값입니다: #{value} (1..2100000000 범위의 양의 정수여야 합니다)")
+    UI.user_error!("잘못된 build_number 값입니다. (1..2100000000 범위의 양의 정수여야 합니다)")
   end
   value
 end
@@ -82,7 +85,45 @@ def build_version_xcargs(options)
   args.join(" ")
 end
 
+def resolve_configuration(options)
+  value = non_empty(options[:configuration] || ENV["IOS_CONFIGURATION"]) || "Release"
+  unless ["Debug", "Release"].include?(value)
+    UI.user_error!("지원하지 않는 configuration 값입니다. (Debug, Release 중 하나여야 합니다)")
+  end
+  value
+end
+
+def validate_https_url!(url, label)
+  raw = non_empty(url)
+  parsed = begin
+    URI.parse(raw) if raw
+  rescue URI::InvalidURIError
+    nil
+  end
+  unless raw &&
+         parsed &&
+         parsed.scheme == "https" &&
+         !parsed.host.to_s.empty? &&
+         parsed.userinfo.nil? &&
+         !raw.match?(/[\s\x00-\x1F\x7F]/)
+    UI.user_error!("#{label}은 자격 증명이 포함되지 않은 안전한 https:// URL이어야 합니다.")
+  end
+  raw
+end
+
+def safe_output_path(file_name)
+  base_dir = File.expand_path(OUTPUT_DIR)
+  dest_path = File.expand_path(file_name, base_dir)
+  unless dest_path.start_with?(base_dir + File::SEPARATOR)
+    UI.user_error!("출력 디렉터리 밖으로 나가는 산출물 이름입니다: #{file_name}")
+  end
+  dest_path
+end
+
 def read_profile_plist_value(profile_path, key_path)
+  unless key_path =~ /\A[0-9A-Za-z_:]+\z/
+    UI.user_error!("유효하지 않은 프로파일 plist 키 경로입니다.")
+  end
   plist_xml, status = Open3.capture2("security", "cms", "-D", "-i", profile_path)
   UI.user_error!("프로비저닝 프로파일을 디코드할 수 없습니다: #{profile_path}") unless status.success?
 
@@ -184,7 +225,7 @@ platform :ios do
   desc "XcodeGen 명세(ios/project.yml)로 SavingsWidget.xcodeproj를 생성합니다."
   lane :generate_project do
     Dir.chdir(IOS_DIR) do
-      sh("xcodegen generate")
+      sh("xcodegen", "generate")
     end
   end
 
@@ -207,13 +248,13 @@ platform :ios do
   desc "XCTest 실행 후 코드 서명 없이 iOS Release xcarchive를 빌드해 zip으로 패키징합니다."
   lane :build_unsigned do |options|
     version = display_version(options)
-    configuration = non_empty(options[:configuration] || ENV["IOS_CONFIGURATION"]) || "Release"
+    configuration = resolve_configuration(options)
     xcargs = build_version_xcargs(options)
     test(options) unless skip_tests?(options)
     generate_project
     FileUtils.mkdir_p(OUTPUT_DIR)
 
-    archive_path = File.join(OUTPUT_DIR, "SavingsWidget.xcarchive")
+    archive_path = safe_output_path("SavingsWidget.xcarchive")
     FileUtils.rm_rf(archive_path)
 
     build_params = {
@@ -231,16 +272,16 @@ platform :ios do
 
     build_app(build_params)
 
-    zip_path = File.join(OUTPUT_DIR, "SavingsWidget-v#{version}-unsigned.xcarchive.zip")
+    zip_path = safe_output_path("SavingsWidget-v#{version}-unsigned.xcarchive.zip")
     FileUtils.rm_f(zip_path)
-    sh(Shellwords.join(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", archive_path, zip_path]))
+    sh("ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", archive_path, zip_path)
     UI.success("미서명 아카이브 저장: #{zip_path}")
     zip_path
   end
 
   desc "XCTest 실행 후 서명된 iOS IPA를 빌드합니다."
   lane :build_release do |options|
-    configuration = non_empty(options[:configuration] || ENV["IOS_CONFIGURATION"]) || "Release"
+    configuration = resolve_configuration(options)
     export_method = non_empty(options[:export_method] || ENV["IOS_EXPORT_METHOD"]) || "app-store"
     match_type = export_method_to_match_type(export_method)
     signing_mode = non_empty(options[:signing_mode] || ENV["IOS_SIGNING_MODE"]) || auto_detect_signing_mode
@@ -248,6 +289,7 @@ platform :ios do
       UI.user_error!("지원하지 않는 signing_mode입니다: #{signing_mode} (manual, match, automatic 중 하나여야 합니다)")
     end
     output_name = "SavingsWidget-v#{display_version(options)}.ipa"
+    safe_output_path(output_name)
     xcargs = build_version_xcargs(options)
     identity = export_method_to_identity(export_method)
 
@@ -269,8 +311,10 @@ platform :ios do
 
       cert_password = ENV.fetch("IOS_CERTIFICATE_PASSWORD", "")
       tmp_dir = Dir.mktmpdir("savingswidget-signing")
+      File.chmod(0o700, tmp_dir)
       keychain_name = "savingswidget-ci-#{SecureRandom.hex(4)}.keychain"
       keychain_password = SecureRandom.hex(24)
+      keychain_created = false
 
       begin
         create_keychain(
@@ -282,6 +326,7 @@ platform :ios do
           timeout: 3600,
           lock_when_sleeps: false
         )
+        keychain_created = true
 
         p12_path = File.join(tmp_dir, "cert.p12")
         app_profile_path = File.join(tmp_dir, "app.mobileprovision")
@@ -297,6 +342,7 @@ platform :ios do
           keychain_name: keychain_name,
           keychain_password: keychain_password
         )
+        FileUtils.rm_f(p12_path)
 
         install_provisioning_profile(path: app_profile_path)
         install_provisioning_profile(path: widget_profile_path)
@@ -342,67 +388,84 @@ platform :ios do
         build_params[:xcargs] = xcargs unless xcargs.empty?
         build_app(build_params)
       ensure
-        begin
-          delete_keychain(name: keychain_name)
-        rescue StandardError => e
-          UI.important("임시 키체인 정리 중 경고: #{e.message}")
+        if keychain_created
+          begin
+            delete_keychain(name: keychain_name)
+          rescue StandardError => e
+            UI.important("임시 키체인 정리 중 경고 (#{e.class})")
+          end
         end
         FileUtils.rm_rf(tmp_dir)
       end
 
     when "match"
-      setup_ci if is_ci
+      match_git_url = validate_https_url!(ENV["MATCH_GIT_URL"], "MATCH_GIT_URL")
+      ci_keychain_created = false
+      begin
+        ci_keychain_created = is_ci
+        setup_ci if is_ci
 
-      match_params = {
-        type: match_type,
-        app_identifier: [APP_IDENTIFIER, WIDGET_IDENTIFIER],
-        readonly: is_ci
-      }
-      match_params[:api_key] = load_asc_api_key if asc_api_key_configured?
-      team_id = non_empty(options[:team_id] || ENV["IOS_TEAM_ID"])
-      match_params[:team_id] = team_id if team_id
-      match(match_params)
+        match_params = {
+          git_url: match_git_url,
+          type: match_type,
+          app_identifier: [APP_IDENTIFIER, WIDGET_IDENTIFIER],
+          readonly: is_ci
+        }
+        match_params[:api_key] = load_asc_api_key if asc_api_key_configured?
+        team_id = non_empty(options[:team_id] || ENV["IOS_TEAM_ID"])
+        match_params[:team_id] = team_id if team_id
+        match(match_params)
 
-      app_profile_name = non_empty(ENV["sigh_#{APP_IDENTIFIER}_#{match_type}_profile-name"])
-      widget_profile_name = non_empty(ENV["sigh_#{WIDGET_IDENTIFIER}_#{match_type}_profile-name"])
-      if app_profile_name.nil? || widget_profile_name.nil?
-        UI.user_error!("Match가 앱 또는 위젯 프로비저닝 프로파일 이름을 반환하지 않았습니다.")
-      end
+        app_profile_name = non_empty(ENV["sigh_#{APP_IDENTIFIER}_#{match_type}_profile-name"])
+        widget_profile_name = non_empty(ENV["sigh_#{WIDGET_IDENTIFIER}_#{match_type}_profile-name"])
+        if app_profile_name.nil? || widget_profile_name.nil?
+          UI.user_error!("Match가 앱 또는 위젯 프로비저닝 프로파일 이름을 반환하지 않았습니다.")
+        end
 
-      resolved_team_id = team_id || non_empty(ENV["sigh_#{APP_IDENTIFIER}_#{match_type}_team-id"])
-      configure_target_signing(
-        target_name: APP_TARGET,
-        team_id: resolved_team_id,
-        automatic: false,
-        profile_name: app_profile_name,
-        code_sign_identity: identity
-      )
-      configure_target_signing(
-        target_name: WIDGET_TARGET,
-        team_id: resolved_team_id,
-        automatic: false,
-        profile_name: widget_profile_name,
-        code_sign_identity: identity
-      )
+        resolved_team_id = team_id || non_empty(ENV["sigh_#{APP_IDENTIFIER}_#{match_type}_team-id"])
+        configure_target_signing(
+          target_name: APP_TARGET,
+          team_id: resolved_team_id,
+          automatic: false,
+          profile_name: app_profile_name,
+          code_sign_identity: identity
+        )
+        configure_target_signing(
+          target_name: WIDGET_TARGET,
+          team_id: resolved_team_id,
+          automatic: false,
+          profile_name: widget_profile_name,
+          code_sign_identity: identity
+        )
 
-      build_params = {
-        project: PROJECT_PATH,
-        scheme: SCHEME,
-        configuration: configuration,
-        export_method: export_method,
-        output_directory: OUTPUT_DIR,
-        output_name: output_name,
-        clean: true,
-        export_options: {
-          method: export_method,
-          provisioningProfiles: {
-            APP_IDENTIFIER => app_profile_name,
-            WIDGET_IDENTIFIER => widget_profile_name
+        build_params = {
+          project: PROJECT_PATH,
+          scheme: SCHEME,
+          configuration: configuration,
+          export_method: export_method,
+          output_directory: OUTPUT_DIR,
+          output_name: output_name,
+          clean: true,
+          export_options: {
+            method: export_method,
+            provisioningProfiles: {
+              APP_IDENTIFIER => app_profile_name,
+              WIDGET_IDENTIFIER => widget_profile_name
+            }
           }
         }
-      }
-      build_params[:xcargs] = xcargs unless xcargs.empty?
-      build_app(build_params)
+        build_params[:xcargs] = xcargs unless xcargs.empty?
+        build_app(build_params)
+      ensure
+        if ci_keychain_created
+          ci_keychain = non_empty(ENV["MATCH_KEYCHAIN_NAME"]) || "fastlane_tmp_keychain"
+          begin
+            delete_keychain(name: ci_keychain)
+          rescue StandardError => e
+            UI.important("CI 임시 키체인 정리 중 경고 (#{e.class})")
+          end
+        end
+      end
 
     when "automatic"
       team_id = non_empty(options[:team_id] || ENV["IOS_TEAM_ID"])

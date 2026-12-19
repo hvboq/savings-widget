@@ -443,39 +443,117 @@ class SavingsCalculatorTest {
     }
 
     @Test
+    fun json_enforcesItemCountAndPayloadSizeCaps() {
+        val tooMany = List(SavingsJson.MAX_SAVINGS_ITEMS + 1) { idx -> savings.copy(id = "id-$idx") }
+        assertTrue(runCatching { SavingsJson.encode(tooMany) }.isFailure)
+
+        val tooManyJson = "[" + tooMany.joinToString(",") { item ->
+            SavingsJson.encode(listOf(item)).removePrefix("[").removeSuffix("]")
+        } + "]"
+        assertNull(SavingsJson.decodeOrNull(tooManyJson))
+        assertTrue(SavingsJson.decode(tooManyJson).isEmpty())
+
+        val hugeNameItem = savings.copy(name = "가".repeat(400_000)) // ~1.2 MB UTF-8
+        assertTrue(runCatching { SavingsJson.encode(listOf(hugeNameItem)) }.isFailure)
+        val hugePayload = "[" + " ".repeat(SavingsJson.MAX_JSON_UTF8_BYTES + 16) + "]"
+        assertNull(SavingsJson.decodeOrNull(hugePayload))
+        assertTrue(SavingsJson.decode(hugePayload).isEmpty())
+    }
+
+    @Test
     fun json_rejectsDuplicateKeysDeepNestingNegativeRateAndSanitizesBidi() {
+        val baseSingle = SavingsJson.encode(listOf(savings)).removePrefix("[").removeSuffix("]")
+
         val dupKey =
             """[{"id":"a","id":"b","name":"중복","startDate":"2026-01-10","maturityDate":"2027-01-10",""" +
                 """"currentAmount":100,"currentAmountDate":"2026-01-10","monthlyAmount":100,"finalAmount":200,"interestRate":3.0}]"""
         assertFalse(SavingsJson.validateJsonStructure(dupKey))
         assertNull(SavingsJson.decodeOrNull(dupKey))
 
+        val escapedDuplicateKey = "[" + baseSingle.replaceFirst(""""id":"test"""", """"id":"test","\u0069d":"other"""") + "]"
+        assertFalse(SavingsJson.validateJsonStructure(escapedDuplicateKey))
+        assertNull(SavingsJson.decodeOrNull(escapedDuplicateKey))
+
         val deep = "[".repeat(SavingsJson.MAX_JSON_NESTING_DEPTH + 1) + "]".repeat(SavingsJson.MAX_JSON_NESTING_DEPTH + 1)
         assertFalse(SavingsJson.validateJsonStructure(deep))
         assertNull(SavingsJson.decodeOrNull(deep))
 
+        val nestingBomb = "[".repeat(20_000) + "]".repeat(20_000)
+        assertFalse(SavingsJson.validateJsonStructure(nestingBomb))
+        assertNull(SavingsJson.decodeOrNull(nestingBomb))
+
+        val allowedNested = "[" + baseSingle.removeSuffix("}") + ""","extra":""" +
+            "[".repeat(SavingsJson.MAX_JSON_NESTING_DEPTH - 2) + "1" +
+            "]".repeat(SavingsJson.MAX_JSON_NESTING_DEPTH - 2) + "}]"
+        assertTrue(SavingsJson.validateJsonStructure(allowedNested))
+        assertEquals(listOf(savings), SavingsJson.decode(allowedNested))
+
+        val tooDeepNested = "[" + baseSingle.removeSuffix("}") + ""","extra":""" +
+            "[".repeat(SavingsJson.MAX_JSON_NESTING_DEPTH - 1) + "1" +
+            "]".repeat(SavingsJson.MAX_JSON_NESTING_DEPTH - 1) + "}]"
+        assertFalse(SavingsJson.validateJsonStructure(tooDeepNested))
+        assertNull(SavingsJson.decodeOrNull(tooDeepNested))
+
+        assertFalse(SavingsJson.validateJsonStructure("[] []"))
+        assertFalse(SavingsJson.validateJsonStructure("[{]"))
+
+        assertTrue(runCatching { SavingsJson.encode(listOf(savings.copy(interestRate = -0.1))) }.isFailure)
         val negativeRate = SavingsJson.encode(listOf(savings)).replace("4.5", "-1.0")
         assertNull(SavingsJson.decodeOrNull(negativeRate))
 
-        val bidiName = savings.copy(name = "청년\u202E적금\u0000")
-        assertEquals("청년적금", SavingsJson.decode(SavingsJson.encode(listOf(bidiName))).single().name)
-        assertFalse(isValidSavingsId("bad\u202Eid"))
-        assertFalse(isValidSavingsId("bad\uD800id"))
+        val bidiAndControl = "\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069\u200E\u200F\u061C\u0000\u000A\u007F\u0085\u2028\u2029"
+        val bidiName = savings.copy(name = "청년${bidiAndControl}적금💰")
+        assertEquals("청년적금💰", SavingsJson.decode(SavingsJson.encode(listOf(bidiName))).single().name)
+
+        val rawInjected = SavingsJson.encode(listOf(savings))
+            .replace(""""name":"청년 적금"""", """"name":"청년\u202e\u2066\u200f\u061c\u0085 적금"""")
+        assertEquals("청년 적금", SavingsJson.decode(rawInjected).single().name)
+
+        for (badId in listOf("bad\u202Eid", "bad\uD800id", "id\u20661", "id\u200F1", "id\u061C1", "id\u00851", "id\u20281")) {
+            assertFalse("Expected invalid id '$badId'", isValidSavingsId(badId))
+            assertTrue(runCatching { SavingsJson.encode(listOf(savings.copy(id = badId))) }.isFailure)
+        }
         assertEquals("청년적금", sanitizeDisplayText("  청년\u2066적금\u2069  "))
     }
 
     @Test
     fun arithmetic_saturatesAndHandlesNonFiniteRatesAndExtremeDates() {
         assertEquals(0L, SavingsCalculator.estimateFinalAmount(0L, 4.0, 12))
+        assertEquals(0L, SavingsCalculator.estimateFinalAmount(-100_000L, 4.5, 12))
+        assertEquals(0L, SavingsCalculator.estimateFinalAmount(100_000L, 4.5, -12))
         assertEquals(360_000L, SavingsCalculator.estimateFinalAmount(0L, 4.0, 12, monthlyBenefit = 30_000L))
         assertEquals(1_200_000L, SavingsCalculator.estimateFinalAmount(100_000L, Double.NaN, 12))
+        assertEquals(1_200_000L, SavingsCalculator.estimateFinalAmount(100_000L, Double.POSITIVE_INFINITY, 12))
+        assertEquals(1_200_000L, SavingsCalculator.estimateFinalAmount(100_000L, Double.NEGATIVE_INFINITY, 12))
         assertEquals(1_200_000L, SavingsCalculator.estimateFinalAmount(100_000L, -3.0, 12))
         assertEquals(1_200_000L, SavingsCalculator.estimateFinalAmount(100_000L, 4.0, 12, taxRate = Double.NaN))
-        assertEquals(10_000_000L, SavingsCalculator.estimateDepositFinalAmount(10_000_000L, Double.POSITIVE_INFINITY, LocalDate.of(2026, 1, 1), LocalDate.of(2027, 1, 1)))
-        assertEquals(10_000_000L, SavingsCalculator.estimateDepositFinalAmount(10_000_000L, 3.5, LocalDate.of(2026, 1, 1), LocalDate.of(2027, 1, 1), taxRate = Double.NaN))
+        assertEquals(1_200_000L, SavingsCalculator.estimateFinalAmount(100_000L, 4.5, 12, taxRate = 2.0))
+        assertEquals(
+            SavingsCalculator.estimateFinalAmount(100_000L, 4.5, 12, taxRate = 0.0),
+            SavingsCalculator.estimateFinalAmount(100_000L, 4.5, 12, taxRate = -1.0),
+        )
+        assertEquals(Long.MAX_VALUE, SavingsCalculator.estimateFinalAmount(Long.MAX_VALUE / 2L, 4.5, 12))
+
+        val dStart = LocalDate.of(2026, 1, 1)
+        val dEnd = LocalDate.of(2027, 1, 1)
+        assertEquals(0L, SavingsCalculator.estimateDepositFinalAmount(-100L, 3.5, dStart, dEnd))
+        assertEquals(10_000_000L, SavingsCalculator.estimateDepositFinalAmount(10_000_000L, Double.NaN, dStart, dEnd))
+        assertEquals(10_000_000L, SavingsCalculator.estimateDepositFinalAmount(10_000_000L, Double.POSITIVE_INFINITY, dStart, dEnd))
+        assertEquals(10_000_000L, SavingsCalculator.estimateDepositFinalAmount(10_000_000L, Double.NEGATIVE_INFINITY, dStart, dEnd))
+        assertEquals(10_000_000L, SavingsCalculator.estimateDepositFinalAmount(10_000_000L, -3.5, dStart, dEnd))
+        assertEquals(10_000_000L, SavingsCalculator.estimateDepositFinalAmount(10_000_000L, 3.5, dStart, dEnd, taxRate = Double.NaN))
+        assertEquals(10_000_000L, SavingsCalculator.estimateDepositFinalAmount(10_000_000L, 3.5, dStart, dEnd, taxRate = 2.0))
+        assertEquals(
+            SavingsCalculator.estimateDepositFinalAmount(10_000_000L, 3.5, dStart, dEnd, taxRate = 0.0),
+            SavingsCalculator.estimateDepositFinalAmount(10_000_000L, 3.5, dStart, dEnd, taxRate = -1.0),
+        )
+        assertEquals(Long.MAX_VALUE, SavingsCalculator.estimateDepositFinalAmount(Long.MAX_VALUE - 10L, 10.0, dStart, dEnd))
 
         val maxStart = LocalDate.of(LocalDate.MAX.year, 12, 1)
         assertTrue(SavingsCalculator.openEndedDepositDates(maxStart).size == 1)
+        assertEquals(listOf(LocalDate.MAX), SavingsCalculator.openEndedDepositDates(LocalDate.MAX))
+        assertTrue(SavingsCalculator.depositDates(LocalDate.MAX, LocalDate.MAX).isEmpty())
+
         val hugeStatus = SavingsCalculator.status(
             savings.copy(
                 currentAmount = Long.MAX_VALUE - 10L,

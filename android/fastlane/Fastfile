@@ -13,7 +13,9 @@ end
 def resolve_version_name(options)
   value = non_empty(options[:version_name] || ENV["VERSION_NAME"])
   return nil if value.nil?
-  UI.user_error!("잘못된 version_name 값입니다: #{value} (/\\A[0-9A-Za-z._+-]+\\z/ 형태여야 합니다)") unless value =~ /\A[0-9A-Za-z._+-]+\z/
+  unless value =~ /\A[0-9A-Za-z][0-9A-Za-z._+-]{0,63}\z/ && !value.include?("..")
+    UI.user_error!("잘못된 version_name 값입니다. (최대 64자, 영숫자로 시작하는 [0-9A-Za-z._+-] 형식이어야 합니다)")
+  end
   value
 end
 
@@ -21,7 +23,7 @@ def resolve_version_code(options)
   value = non_empty(options[:version_code] || ENV["VERSION_CODE"])
   return nil if value.nil?
   unless value =~ /\A[1-9]\d*\z/ && value.to_i <= 2_100_000_000
-    UI.user_error!("잘못된 version_code 값입니다: #{value} (1..2100000000 범위의 양의 정수여야 합니다)")
+    UI.user_error!("잘못된 version_code 값입니다. (1..2100000000 범위의 양의 정수여야 합니다)")
   end
   value
 end
@@ -203,11 +205,15 @@ platform :android do
 
     json_key = non_empty(options[:json_key] || ENV["GOOGLE_PLAY_JSON_KEY_FILE"])
     unless json_key && File.file?(json_key)
-      UI.user_error!("Google Play 서비스 계정 JSON 키 파일을 찾을 수 없습니다: #{json_key || '(미지정)'}")
+      UI.user_error!("Google Play 서비스 계정 JSON 키 파일을 찾을 수 없습니다. GOOGLE_PLAY_JSON_KEY_FILE 경로를 확인하세요.")
+    end
+
+    track = non_empty(options[:track] || ENV["PLAY_TRACK"]) || "internal"
+    unless track =~ /\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z/ && !track.include?("..")
+      UI.user_error!("지원하지 않는 PLAY_TRACK 형식입니다.")
     end
 
     result = build_release(options.merge(format: "aab"))
-    track = non_empty(options[:track] || ENV["PLAY_TRACK"]) || "internal"
 
     upload_params = {
       track: track,

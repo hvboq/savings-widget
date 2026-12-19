@@ -207,7 +207,9 @@ final class SavingsWidgetExtensionTests: XCTestCase {
             "savingswidget://portfolio#top",
             "savingswidget://savings/id?x=1",
             "savingswidget://user@add",
-            "savingswidget://add:8080"
+            "savingswidget://add:8080",
+            "savingswidget://add:",
+            "savingswidget://savings:/item-1"
         ]
         for raw in invalid {
             XCTAssertNil(SavingsDeepLink(url: try XCTUnwrap(URL(string: raw))), raw)
@@ -343,5 +345,71 @@ final class SavingsWidgetExtensionTests: XCTestCase {
         XCTAssertEqual(SavingsWidgetSupport.widgetURL(for: "bad\u{202E}id").absoluteString, "savingswidget://add")
         XCTAssertNil(SavingsDeepLink(url: try XCTUnwrap(URL(string: "savingswidget://savings/id%E2%80%AE1"))))
         XCTAssertNil(SavingsDeepLink(url: try XCTUnwrap(URL(string: "savingswidget://add?"))))
+    }
+
+    func testWidgetURLAndDisplayNameRejectInvalidIDsAndCapLongNames() {
+        let oversizedID = String(repeating: "a", count: 129)
+        XCTAssertEqual(SavingsWidgetSupport.widgetURL(for: "bad\nid").absoluteString, "savingswidget://add")
+        XCTAssertEqual(SavingsWidgetSupport.widgetURL(for: oversizedID).absoluteString, "savingswidget://add")
+        XCTAssertEqual(SavingsWidgetSupport.resolveSavings(selectedID: "bad\nid", items: [first]), first)
+        XCTAssertEqual(SavingsWidgetSupport.resolveSavings(selectedID: oversizedID, items: [first]), first)
+
+        var longNameItem = first
+        longNameItem.name = String(repeating: "가", count: 200)
+        XCTAssertEqual(WidgetSavingsRecord(longNameItem, today: today).name.count, WidgetSavingsRecord.maxDisplayNameLength)
+    }
+
+    func testDeepLinkRejectsQueryParamsBidiAndInvalidEncodingBoundaries() {
+        let invalid = [
+            "savingswidget://add?",
+            "savingswidget://portfolio?",
+            "savingswidget://savings/abc?",
+            "savingswidget://savings/abc?a=1&b=2&c=3",
+            "savingswidget://savings/abc#",
+            "savingswidget://savings/" + String(repeating: "%EA%B0%80", count: 60), // > 512 UTF-8 bytes
+            "savingswidget://savings/%C0%AF",
+            "savingswidget://savings/%ED%A0%80",
+            "savingswidget://savings/%FF",
+            "savingswidget://savings/id%E2%80%AA1",
+            "savingswidget://savings/id%E2%80%AB1",
+            "savingswidget://savings/id%E2%80%AC1",
+            "savingswidget://savings/id%E2%80%AD1",
+            "savingswidget://savings/id%E2%80%AE1",
+            "savingswidget://savings/id%E2%81%A61",
+            "savingswidget://savings/id%E2%81%A71",
+            "savingswidget://savings/id%E2%81%A81",
+            "savingswidget://savings/id%E2%81%A91",
+            "savingswidget://savings/id%D8%9C1",
+            "savingswidget://savings/id%E2%80%8E1",
+            "savingswidget://savings/id%E2%80%8F1",
+            "savingswidget://savings/id%C2%851",
+            "savingswidget://savings/id%E2%80%A81",
+            "savingswidget://savings/id%E2%80%A91"
+        ]
+        for raw in invalid {
+            if let url = URL(string: raw) {
+                XCTAssertNil(SavingsDeepLink(url: url), raw)
+            }
+        }
+        // 명시적 비인코딩·잘못된 퍼센트 시퀀스도 직접 검증한다.
+        for malformed in ["savingswidget://savings/%2", "savingswidget://savings/%ZZ"] {
+            if let url = URL(string: malformed, encodingInvalidCharacters: false) {
+                XCTAssertNil(SavingsDeepLink(url: url), malformed)
+            }
+        }
+    }
+
+    func testWidgetDisplayNameAndInlineSummaryStripControlAndUnicodeBidi() {
+        let bidiChars = "\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}\u{200E}\u{200F}\u{061C}\u{0000}\u{0007}\u{007F}\u{0085}\u{2028}\u{2029}"
+        var spoofed = first
+        spoofed.name = "  청년\(bidiChars) 적금  "
+        let record = WidgetSavingsRecord(spoofed, today: today)
+        XCTAssertEqual(record.name, "청년 적금")
+        XCTAssertEqual(SavingsWidgetSupport.inlineSummary(for: record), "청년 적금 · 1,100만원 · D-37")
+
+        var onlyBidi = first
+        onlyBidi.name = bidiChars
+        XCTAssertEqual(WidgetSavingsRecord(onlyBidi, today: today).name, "내 적금")
+        XCTAssertEqual(SavingsWidgetSupport.inlineSummary(for: WidgetSavingsRecord(onlyBidi, today: today)), "내 적금 · 1,100만원 · D-37")
     }
 }

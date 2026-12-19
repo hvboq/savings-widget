@@ -7,7 +7,7 @@
 ## 1. 사전 확인 (공통)
 
 - **개인정보 처리방침 URL 호스팅**
-  - 저장소 루트의 [PRIVACY_POLICY.md](../PRIVACY_POLICY.md)에서 `<YOUR_SUPPORT_EMAIL>`과 `<YOUR_REPOSITORY_URL>`을 실제 연락처/저장소 주소로 바꾼 뒤, GitHub Pages 또는 공개 웹페이지 URL로 게시합니다.
+  - 저장소 루트의 [PRIVACY_POLICY.md](../PRIVACY_POLICY.md)에서 `<YOUR_SUPPORT_EMAIL>`을 실제 연락처 이메일로 바꾼 뒤, GitHub Pages 또는 공개 웹페이지 URL로 게시합니다.
   - Google Play Console(**앱 콘텐츠 > 개인정보처리방침**)과 App Store Connect(**앱 정보 > 개인정보 처리방침 URL**) 양쪽에 동일한 공개 URL을 입력합니다.
 - **버전 번호 일치 확인**
   - 기본 릴리스 버전 이름은 양 플랫폼 모두 `1.0.0`으로 맞춰져 있습니다(`android/app/build.gradle.kts`, `ios/project.yml`).
@@ -20,7 +20,7 @@
 ### 적용된 최신 API 및 심사 요건
 - **타깃 SDK**: `compileSdk = 37` (`37.2`), `targetSdk = 37`, `minSdk = 26`
 - **릴리스 최적화**: `isMinifyEnabled = true`, `isShrinkResources = true` (R8 활성화 및 `mapping.txt` 자동 생성)
-- **백업·데이터 추출 규칙**: `android:allowBackup="false"`, `android:dataExtractionRules="@xml/data_extraction_rules"`, `android:fullBackupContent="@xml/backup_rules"` (DataStore 및 SharedPreferences 제외)
+- **백업·데이터 추출 규칙**: `android:allowBackup="false"`, `android:dataExtractionRules="@xml/data_extraction_rules"`, `android:fullBackupContent="@xml/backup_rules"` (5개 도메인 제외 및 암호화 없는 전송 비활성화)
 - **최신 Android UI**: Edge-to-Edge 시스템 바, API 35+ 전용 테마(`values-v35`), 예측 뒤로가기(`android:enableOnBackInvokedCallback="true"`)
 
 ### 데이터 보안(Data Safety) 설문 답변
@@ -51,7 +51,7 @@
 ## 3. Apple App Store Connect (iOS)
 
 ### 적용된 최신 API 및 심사 요건
-- **Xcode / SDK / Swift**: Xcode `27.2` / iOS `27.2` SDK, 최소 지원 버전 `iOS 17.0`, `SWIFT_VERSION = 6.0`, `@Observable` `SavingsStore`
+- **Xcode / SDK / Swift**: Xcode `27+`, 최소 지원 버전 `iOS 17.0`, `SWIFT_VERSION = 6.0`, `@Observable` `SavingsStore`
 - **Privacy Manifest (`ITMS-91053` 대응)**:
   - 앱 번들([ios/App/PrivacyInfo.xcprivacy](../ios/App/PrivacyInfo.xcprivacy)) 및 위젯 확장 번들([ios/Widget/PrivacyInfo.xcprivacy](../ios/Widget/PrivacyInfo.xcprivacy)) 모두 포함
   - `NSPrivacyTracking = false`, `NSPrivacyCollectedDataTypes = []`, `NSPrivacyAccessedAPICategoryUserDefaults` 사유 **`1C8F.1`**(App Group 공유) 및 **`CA92.1`**(앱 전용) 선언

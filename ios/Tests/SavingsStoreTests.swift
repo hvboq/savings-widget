@@ -126,4 +126,96 @@ final class SavingsStoreTests: XCTestCase {
         XCTAssertEqual(store.items, [item])
         XCTAssertEqual(store.getAll(), [item])
     }
+
+    @MainActor func testNonStringStoredValueIsHandledSafely() {
+        // 숫자 타입은 UserDefaults.string(forKey:)가 문자열("123")로 변환하므로 손상 데이터와 동일하게 취급한다.
+        defaults.set(123, forKey: "savings_json")
+        let numStore = SavingsStore(defaults: defaults)
+        XCTAssertTrue(numStore.items.isEmpty)
+        XCTAssertEqual(SavingsStore.loadAll(defaults: defaults), [])
+        numStore.delete(id: item.id)
+        XCTAssertEqual(defaults.string(forKey: "savings_json"), "123")
+        numStore.upsert(item)
+        XCTAssertEqual(numStore.getAll(), [item])
+        XCTAssertEqual(defaults.string(forKey: SavingsStore.backupKey), "123")
+
+        // Data 타입은 string(forKey:)가 nil이므로 빈 목록으로 읽고 다음 저장 시 정상 복구한다.
+        defaults.removeObject(forKey: SavingsStore.backupKey)
+        defaults.set(Data([0x01, 0x02, 0x03]), forKey: "savings_json")
+        let dataStore = SavingsStore(defaults: defaults)
+        XCTAssertTrue(dataStore.items.isEmpty)
+        XCTAssertEqual(SavingsStore.loadAll(defaults: defaults), [])
+        dataStore.delete(id: item.id)
+        XCTAssertTrue(dataStore.items.isEmpty)
+        dataStore.upsert(item)
+        XCTAssertEqual(dataStore.getAll(), [item])
+    }
+
+    @MainActor func testOversizedPayloadBacksUpOnUpsertAndBlocksOversizedWrite() {
+        let hugePayload = "[" + String(repeating: " ", count: SavingsJson.maxPayloadBytes + 16) + "]"
+        defaults.set(hugePayload, forKey: "savings_json")
+        let store = SavingsStore(defaults: defaults)
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertEqual(SavingsStore.loadAll(defaults: defaults), [])
+        store.delete(id: item.id)
+        XCTAssertEqual(defaults.string(forKey: "savings_json"), hugePayload)
+
+        store.upsert(item)
+        XCTAssertEqual(store.getAll(), [item])
+        XCTAssertEqual(defaults.string(forKey: SavingsStore.backupKey), hugePayload)
+
+        var hugeNameItem = item
+        hugeNameItem.id = "huge"
+        hugeNameItem.name = String(repeating: "가", count: 400_000) // ~1.2 MB UTF-8
+        store.upsert(hugeNameItem)
+        XCTAssertEqual(store.items, [item])
+        XCTAssertEqual(store.getAll(), [item])
+    }
+
+    @MainActor func testExceedingMaxItemCountIsHandledSafelyOnReadAndWrite() {
+        let single = String(SavingsJson.encode([item]).dropFirst().dropLast())
+        let tooManyRaw = "[" + (0...SavingsJson.maxItemCount).map { idx in
+            single.replacingOccurrences(of: #""id":"a""#, with: #""id":"id-\#(idx)""#)
+        }.joined(separator: ",") + "]"
+        defaults.set(tooManyRaw, forKey: "savings_json")
+
+        let store = SavingsStore(defaults: defaults)
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertEqual(SavingsStore.loadAll(defaults: defaults), [])
+        store.delete(id: "id-0")
+        XCTAssertEqual(defaults.string(forKey: "savings_json"), tooManyRaw)
+
+        store.upsert(item)
+        XCTAssertEqual(store.getAll(), [item])
+        XCTAssertEqual(defaults.string(forKey: SavingsStore.backupKey), tooManyRaw)
+
+        // 저장소에 이미 maxItemCount건이 채워진 상태에서 추가 저장 시 기존 데이터를 보존한다.
+        let maxItems = (0..<SavingsJson.maxItemCount).map { idx -> Savings in
+            var copy = item
+            copy.id = "id-\(idx)"
+            return copy
+        }
+        defaults.set(SavingsJson.encode(maxItems), forKey: "savings_json")
+        let fullStore = SavingsStore(defaults: defaults)
+        XCTAssertEqual(fullStore.items.count, SavingsJson.maxItemCount)
+        var extra = item
+        extra.id = "id-overflow"
+        fullStore.upsert(extra)
+        XCTAssertEqual(fullStore.items.count, SavingsJson.maxItemCount)
+        XCTAssertEqual(fullStore.getAll().count, SavingsJson.maxItemCount)
+    }
+
+    @MainActor func testDeeplyNestedPayloadBacksUpOnUpsertAndRefusesDelete() {
+        let nestingBomb = String(repeating: "[", count: 2_000) + String(repeating: "]", count: 2_000)
+        defaults.set(nestingBomb, forKey: "savings_json")
+        let store = SavingsStore(defaults: defaults)
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertEqual(SavingsStore.loadAll(defaults: defaults), [])
+        store.delete(id: item.id)
+        XCTAssertEqual(defaults.string(forKey: "savings_json"), nestingBomb)
+
+        store.upsert(item)
+        XCTAssertEqual(store.getAll(), [item])
+        XCTAssertEqual(defaults.string(forKey: SavingsStore.backupKey), nestingBomb)
+    }
 }

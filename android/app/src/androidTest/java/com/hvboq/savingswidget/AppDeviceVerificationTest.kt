@@ -56,10 +56,12 @@ import com.hvboq.savingswidget.ui.WidgetPreviewSize
 import com.hvboq.savingswidget.widget.SavingsPortfolioWidgetReceiver
 import com.hvboq.savingswidget.widget.SavingsWidgetReceiver
 import com.hvboq.savingswidget.widget.WidgetUpdater
+import com.hvboq.savingswidget.widget.sanitizeWidgetBroadcastIntent
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -141,6 +143,10 @@ class AppDeviceVerificationTest {
                 ActivityInfo.LAUNCH_SINGLE_TOP,
                 resolved.activityInfo.launchMode,
             )
+            assertTrue(
+                "MainActivity는 태스크 하이재킹 방어를 위해 빈 taskAffinity여야 합니다.",
+                resolved.activityInfo.taskAffinity.isNullOrEmpty(),
+            )
         }
 
         val singleReceiverName = SavingsWidgetReceiver::class.java.name
@@ -171,6 +177,21 @@ class AppDeviceVerificationTest {
         assertNotNull(
             pm.getReceiverInfo(ComponentName(pkg, portfolioReceiverName), 0),
         )
+
+        // 위젯 브로드캐스트 Intent 새니타이저가 악성/비정상 extra를 차단하고 정상 extra만 유지하는지 검증한다.
+        val badLocale = Intent(Intent.ACTION_LOCALE_CHANGED).putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, "not-an-array")
+        assertNull(sanitizeWidgetBroadcastIntent(badLocale, includeSystemRefresh = true))
+
+        val badOptions = Intent(AppWidgetManager.ACTION_APPWIDGET_OPTIONS_CHANGED)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 42)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_OPTIONS, "not-a-bundle")
+        val sanitizedOptions = sanitizeWidgetBroadcastIntent(badOptions, includeSystemRefresh = true)
+        assertNotNull(sanitizedOptions)
+        assertNotNull(sanitizedOptions!!.getBundleExtra(AppWidgetManager.EXTRA_APPWIDGET_OPTIONS))
+
+        val badRestored = Intent(AppWidgetManager.ACTION_APPWIDGET_RESTORED)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_OLD_IDS, intArrayOf(1))
+        assertNull(sanitizeWidgetBroadcastIntent(badRestored, includeSystemRefresh = true))
     }
 
     @Test

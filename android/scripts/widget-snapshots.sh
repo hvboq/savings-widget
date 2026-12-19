@@ -94,4 +94,4 @@ if ! compgen -G "$OUT/*.png" >/dev/null; then
   echo "추출된 위젯 스냅샷 PNG가 없습니다." >&2
   exit 1
 fi
-ls -l "$OUT"
+ls -l -- "$OUT"

@@ -23,7 +23,18 @@ android {
             rawVersionCode.toIntOrNull()?.takeIf { it in 1..2_100_000_000 }
                 ?: error("Invalid versionCode property: '$rawVersionCode' (must be in 1..2100000000)")
         }
-        versionName = project.findProperty("versionName")?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: "1.0.0"
+        val rawVersionName = project.findProperty("versionName")?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        versionName = if (rawVersionName == null) {
+            "1.0.0"
+        } else {
+            require(
+                rawVersionName.matches(Regex("^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$")) &&
+                    !rawVersionName.contains(".."),
+            ) {
+                "Invalid versionName property (must be 1..64 chars starting with [0-9A-Za-z], allowed [0-9A-Za-z._+-], without '..')"
+            }
+            rawVersionName
+        }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

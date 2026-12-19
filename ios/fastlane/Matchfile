@@ -1,4 +1,21 @@
-git_url(ENV["MATCH_GIT_URL"]) if ENV["MATCH_GIT_URL"] && !ENV["MATCH_GIT_URL"].empty?
+require "uri"
+
+raw_match_git_url = ENV["MATCH_GIT_URL"].to_s.strip
+unless raw_match_git_url.empty?
+  parsed = begin
+    URI.parse(raw_match_git_url)
+  rescue URI::InvalidURIError
+    nil
+  end
+  unless parsed &&
+         parsed.scheme == "https" &&
+         !parsed.host.to_s.empty? &&
+         parsed.userinfo.nil? &&
+         !raw_match_git_url.match?(/[\s\x00-\x1F\x7F]/)
+    raise "MATCH_GIT_URL은 자격 증명이 포함되지 않은 안전한 https:// URL이어야 합니다."
+  end
+  git_url(raw_match_git_url)
+end
 storage_mode("git")
 type("appstore")
 app_identifier([

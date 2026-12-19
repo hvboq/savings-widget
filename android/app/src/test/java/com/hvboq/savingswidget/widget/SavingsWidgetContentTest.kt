@@ -1,8 +1,11 @@
 package com.hvboq.savingswidget.widget
 
+import android.appwidget.AppWidgetManager
+import android.content.Intent
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.testing.unit.runGlanceAppWidgetUnitTest
 import androidx.glance.testing.unit.hasContentDescriptionEqualTo
 import androidx.glance.testing.unit.hasText
@@ -12,7 +15,9 @@ import com.hvboq.savingswidget.model.Savings
 import com.hvboq.savingswidget.model.SavingsCalculator
 import com.hvboq.savingswidget.model.SavingsType
 import com.hvboq.savingswidget.model.TaxType
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -572,30 +577,365 @@ class SavingsWidgetContentTest {
     }
 
     @Test
-    fun securityGuards_validateConfigRequestBroadcastsAndWidgetIds() {
-        assertTrue(isValidWidgetConfigRequest(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_CONFIGURE, 7, "p", "p"))
-        assertTrue(!isValidWidgetConfigRequest(android.content.Intent.ACTION_VIEW, 7, "p", "p"))
-        assertTrue(!isValidWidgetConfigRequest(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_CONFIGURE, 0, "p", "p"))
-        assertTrue(!isValidWidgetConfigRequest(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_CONFIGURE, 7, "other", "p"))
+    fun widgetConfigRequest_requiresConfigureActionPositiveIdAndMatchingProvider() {
+        val expectedProvider = SavingsWidgetReceiver::class.java.name
+        val otherProvider = SavingsPortfolioWidgetReceiver::class.java.name
 
-        assertTrue(isAllowedWidgetBroadcastAction(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE, includeSystemRefresh = false))
-        assertTrue(isAllowedWidgetBroadcastAction(android.content.Intent.ACTION_DATE_CHANGED, includeSystemRefresh = true))
-        assertTrue(!isAllowedWidgetBroadcastAction(android.content.Intent.ACTION_DATE_CHANGED, includeSystemRefresh = false))
-        assertTrue(!isAllowedWidgetBroadcastAction("androidx.glance.appwidget.action.DEBUG_UPDATE", includeSystemRefresh = true))
+        assertTrue(
+            isValidWidgetConfigRequest(
+                action = AppWidgetManager.ACTION_APPWIDGET_CONFIGURE,
+                appWidgetId = 1,
+                provider = expectedProvider,
+                expectedProvider = expectedProvider,
+            ),
+        )
+        assertFalse(
+            isValidWidgetConfigRequest(
+                action = null,
+                appWidgetId = 1,
+                provider = expectedProvider,
+                expectedProvider = expectedProvider,
+            ),
+        )
+        assertFalse(
+            isValidWidgetConfigRequest(
+                action = Intent.ACTION_MAIN,
+                appWidgetId = 1,
+                provider = expectedProvider,
+                expectedProvider = expectedProvider,
+            ),
+        )
+        assertFalse(
+            isValidWidgetConfigRequest(
+                action = Intent.ACTION_VIEW,
+                appWidgetId = 1,
+                provider = expectedProvider,
+                expectedProvider = expectedProvider,
+            ),
+        )
+        assertFalse(
+            isValidWidgetConfigRequest(
+                action = AppWidgetManager.ACTION_APPWIDGET_CONFIGURE,
+                appWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID,
+                provider = expectedProvider,
+                expectedProvider = expectedProvider,
+            ),
+        )
+        assertFalse(
+            isValidWidgetConfigRequest(
+                action = AppWidgetManager.ACTION_APPWIDGET_CONFIGURE,
+                appWidgetId = -1,
+                provider = expectedProvider,
+                expectedProvider = expectedProvider,
+            ),
+        )
+        assertFalse(
+            isValidWidgetConfigRequest(
+                action = AppWidgetManager.ACTION_APPWIDGET_CONFIGURE,
+                appWidgetId = 1,
+                provider = null,
+                expectedProvider = expectedProvider,
+            ),
+        )
+        assertFalse(
+            isValidWidgetConfigRequest(
+                action = AppWidgetManager.ACTION_APPWIDGET_CONFIGURE,
+                appWidgetId = 1,
+                provider = otherProvider,
+                expectedProvider = expectedProvider,
+            ),
+        )
+    }
 
-        assertNull(sanitizeWidgetBroadcastSpec(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE, false, appWidgetIds = null))
-        assertNull(sanitizeWidgetBroadcastSpec(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_RESTORED, false, appWidgetIds = intArrayOf(1), oldAppWidgetIds = null))
-        assertNull(sanitizeWidgetBroadcastSpec(android.content.Intent.ACTION_LOCALE_CHANGED, false, hasAppWidgetIdsExtra = true, appWidgetIds = null))
-        assertEquals(
-            SanitizedWidgetBroadcast(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_OPTIONS_CHANGED, appWidgetId = 5, includeEmptyOptions = true),
-            sanitizeWidgetBroadcastSpec(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_OPTIONS_CHANGED, false, appWidgetId = 5),
+    @Test
+    fun widgetDeepLinkAndDisplayName_guardInvalidIdsAndCapLongNames() {
+        assertEquals("savingswidget://add", savingsDeepLinkString("bad\nid"))
+        assertEquals("savingswidget://add", savingsDeepLinkString("bad\u202Eid"))
+        assertEquals("savingswidget://add", savingsDeepLinkString("a".repeat(129)))
+        assertEquals(savings, resolveWidgetSavings("bad\nid", listOf(savings, secondSavings)))
+
+        val longName = "가".repeat(200)
+        assertEquals(MAX_WIDGET_DISPLAY_NAME_LENGTH, widgetDisplayName(longName).length)
+        val record = PortfolioSavingsRecord(savings.copy(name = longName), SavingsCalculator.status(savings, today))
+        assertEquals(MAX_WIDGET_DISPLAY_NAME_LENGTH, record.name.length)
+    }
+
+    @Test
+    fun widgetDisplayName_stripsControlAndUnicodeBidiSpoofingChars() = runGlanceAppWidgetUnitTest {
+        val bidiChars = "\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069\u200E\u200F\u061C\u0000\u0007\u007F\u0085\u2028\u2029"
+        assertEquals("청년 적금", widgetDisplayName("  청년${bidiChars} 적금  "))
+        assertEquals("내 적금", widgetDisplayName(bidiChars))
+        assertEquals("내 적금", widgetDisplayName("\u202E\u0000   "))
+
+        val spoofed = savings.copy(name = "\u202E청년\u2066 적금\u061C")
+        val portfolioRecord = PortfolioSavingsRecord(spoofed, SavingsCalculator.status(spoofed, today))
+        assertEquals("청년 적금", portfolioRecord.name)
+
+        setAppWidgetSize(DpSize(160.dp, 160.dp))
+        provideComposable { SavingsWidgetContent(spoofed, today) }
+        onNode(hasTextEqualTo("청년 적금")).assertExists()
+    }
+
+    @Test
+    fun widgetBroadcastActionAllowlist_blocksDebugLambdaAndUnexpectedActions() {
+        for (action in listOf(
+            AppWidgetManager.ACTION_APPWIDGET_UPDATE,
+            AppWidgetManager.ACTION_APPWIDGET_DELETED,
+            AppWidgetManager.ACTION_APPWIDGET_OPTIONS_CHANGED,
+            AppWidgetManager.ACTION_APPWIDGET_ENABLED,
+            AppWidgetManager.ACTION_APPWIDGET_DISABLED,
+            AppWidgetManager.ACTION_APPWIDGET_RESTORED,
+            Intent.ACTION_LOCALE_CHANGED,
+        )) {
+            assertTrue("single receiver must allow $action", isAllowedWidgetBroadcastAction(action, includeSystemRefresh = true))
+            assertTrue("portfolio receiver must allow $action", isAllowedWidgetBroadcastAction(action, includeSystemRefresh = false))
+        }
+
+        for (action in SavingsWidgetReceiver.SYSTEM_REFRESH_ACTIONS) {
+            assertTrue("single receiver must allow $action", isAllowedWidgetBroadcastAction(action, includeSystemRefresh = true))
+            assertFalse("portfolio receiver must reject $action", isAllowedWidgetBroadcastAction(action, includeSystemRefresh = false))
+        }
+
+        for (blocked in listOf(
+            null,
+            "",
+            GlanceAppWidgetReceiver.ACTION_DEBUG_UPDATE,
+            "ACTION_TRIGGER_LAMBDA",
+            Intent.ACTION_VIEW,
+            "com.example.SPOOFED_ACTION",
+        )) {
+            assertFalse("single receiver must reject $blocked", isAllowedWidgetBroadcastAction(blocked, includeSystemRefresh = true))
+            assertFalse("portfolio receiver must reject $blocked", isAllowedWidgetBroadcastAction(blocked, includeSystemRefresh = false))
+        }
+    }
+
+    @Test
+    fun filterOwnedAppWidgetIds_keepsOnlyPositiveOwnedIdsWithoutDuplicates() {
+        assertArrayEquals(
+            intArrayOf(7, 3),
+            filterOwnedAppWidgetIds(
+                requestedIds = intArrayOf(0, -1, 7, 99, 3, 7, AppWidgetManager.INVALID_APPWIDGET_ID),
+                ownedIds = intArrayOf(0, -2, 3, 7, 12),
+            ),
+        )
+        assertArrayEquals(
+            IntArray(0),
+            filterOwnedAppWidgetIds(
+                requestedIds = intArrayOf(99, 100),
+                ownedIds = intArrayOf(3, 7),
+            ),
+        )
+        assertArrayEquals(
+            IntArray(0),
+            filterOwnedAppWidgetIds(
+                requestedIds = intArrayOf(3, 7),
+                ownedIds = IntArray(0),
+            ),
+        )
+        assertArrayEquals(
+            IntArray(0),
+            filterOwnedAppWidgetIds(
+                requestedIds = IntArray(0),
+                ownedIds = intArrayOf(3, 7),
+            ),
+        )
+    }
+
+    @Test
+    fun filterDeletedAppWidgetIds_blocksActiveOwnedNonPositiveAndExcessiveIds() {
+        // 활성 소유 ID(3, 7)와 0/음수 ID는 차단하고 실제 제거된 양수 ID만 중복 없이 통과시킨다.
+        assertArrayEquals(
+            intArrayOf(99, 100),
+            filterDeletedAppWidgetIds(
+                requestedIds = intArrayOf(0, -1, 3, 99, 7, 99, 100, AppWidgetManager.INVALID_APPWIDGET_ID),
+                ownedIds = intArrayOf(3, 7, 12),
+            ),
+        )
+        assertArrayEquals(
+            IntArray(0),
+            filterDeletedAppWidgetIds(
+                requestedIds = intArrayOf(3, 7),
+                ownedIds = intArrayOf(3, 7),
+            ),
+        )
+        assertArrayEquals(
+            IntArray(0),
+            filterDeletedAppWidgetIds(
+                requestedIds = intArrayOf(0, -5),
+                ownedIds = IntArray(0),
+            ),
+        )
+        val flooded = IntArray(MAX_DELETED_WIDGET_IDS + 50) { it + 1000 }
+        val capped = filterDeletedAppWidgetIds(requestedIds = flooded, ownedIds = intArrayOf(3))
+        assertEquals(MAX_DELETED_WIDGET_IDS, capped.size)
+        assertEquals(1000, capped.first())
+    }
+
+    @Test
+    fun combineOwnedAppWidgetIds_blocksCrossReceiverDeletionSpoofing() {
+        val singleOwned = intArrayOf(0, -1, 11, 22)
+        val portfolioOwned = intArrayOf(22, 33, 44)
+        val allOwned = combineOwnedAppWidgetIds(singleOwned, portfolioOwned)
+        assertArrayEquals(intArrayOf(11, 22, 33, 44), allOwned)
+
+        // 포트폴리오 리시버로 단일 위젯 활성 ID(11) 삭제를 위조해도 차단되고, 실제 제거된 ID(55)만 통과한다.
+        assertArrayEquals(
+            intArrayOf(55),
+            filterDeletedAppWidgetIds(
+                requestedIds = intArrayOf(11, 33, 55),
+                ownedIds = allOwned,
+            ),
+        )
+    }
+
+    @Test
+    fun sanitizeWidgetBroadcastSpec_dropsMalformedExtrasAndPreventsFrameworkNpe() {
+        // 1. LOCALE_CHANGED: extra 없으면 통과, 유효 IntArray 통과, 비배열/빈 배열 extra는 NPE 방지를 위해 차단
+        val localeNoExtra = sanitizeWidgetBroadcastSpec(
+            action = Intent.ACTION_LOCALE_CHANGED,
+            includeSystemRefresh = true,
+            hasAppWidgetIdsExtra = false,
+        )
+        assertEquals(Intent.ACTION_LOCALE_CHANGED, localeNoExtra?.action)
+        assertNull(localeNoExtra?.appWidgetIds)
+
+        val localeValidIds = sanitizeWidgetBroadcastSpec(
+            action = Intent.ACTION_LOCALE_CHANGED,
+            includeSystemRefresh = false,
+            hasAppWidgetIdsExtra = true,
+            appWidgetIds = intArrayOf(5, 9),
+        )
+        assertArrayEquals(intArrayOf(5, 9), localeValidIds?.appWidgetIds)
+
+        assertNull(
+            sanitizeWidgetBroadcastSpec(
+                action = Intent.ACTION_LOCALE_CHANGED,
+                includeSystemRefresh = true,
+                hasAppWidgetIdsExtra = true,
+                appWidgetIds = null,
+            ),
+        )
+        assertNull(
+            sanitizeWidgetBroadcastSpec(
+                action = Intent.ACTION_LOCALE_CHANGED,
+                includeSystemRefresh = true,
+                hasAppWidgetIdsExtra = true,
+                appWidgetIds = IntArray(0),
+            ),
         )
 
-        assertTrue(filterOwnedAppWidgetIds(intArrayOf(0, -1, 2, 2, 3), intArrayOf(2, 4)).contentEquals(intArrayOf(2)))
-        assertTrue(filterDeletedAppWidgetIds(intArrayOf(0, 2, 5, 5, 6), combineOwnedAppWidgetIds(intArrayOf(2), intArrayOf(6))).contentEquals(intArrayOf(5)))
+        // 2. OPTIONS_CHANGED: 양수 ID 필수 + 항상 안전한 빈 Bundle 옵션으로 정규화
+        assertNull(
+            sanitizeWidgetBroadcastSpec(
+                action = AppWidgetManager.ACTION_APPWIDGET_OPTIONS_CHANGED,
+                includeSystemRefresh = true,
+                appWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID,
+            ),
+        )
+        val validOptions = sanitizeWidgetBroadcastSpec(
+            action = AppWidgetManager.ACTION_APPWIDGET_OPTIONS_CHANGED,
+            includeSystemRefresh = false,
+            appWidgetId = 12,
+        )
+        assertEquals(
+            SanitizedWidgetBroadcast(
+                action = AppWidgetManager.ACTION_APPWIDGET_OPTIONS_CHANGED,
+                appWidgetId = 12,
+                includeEmptyOptions = true,
+            ),
+            validOptions,
+        )
 
-        assertEquals("savingswidget://add", savingsDeepLinkString("bad\u202Eid"))
-        assertEquals("내 적금", widgetDisplayName("\u202E\u0000   "))
-        assertEquals(MAX_WIDGET_DISPLAY_NAME_LENGTH, widgetDisplayName("가".repeat(80)).length)
+        // 3. RESTORED: oldIds·newIds 모두 비어 있지 않은 IntArray여야 onUpdate(..., null) NPE 차단
+        assertNull(
+            sanitizeWidgetBroadcastSpec(
+                action = AppWidgetManager.ACTION_APPWIDGET_RESTORED,
+                includeSystemRefresh = true,
+                appWidgetIds = null,
+                oldAppWidgetIds = intArrayOf(1),
+            ),
+        )
+        assertNull(
+            sanitizeWidgetBroadcastSpec(
+                action = AppWidgetManager.ACTION_APPWIDGET_RESTORED,
+                includeSystemRefresh = false,
+                appWidgetIds = intArrayOf(1),
+                oldAppWidgetIds = null,
+            ),
+        )
+        assertNull(
+            sanitizeWidgetBroadcastSpec(
+                action = AppWidgetManager.ACTION_APPWIDGET_RESTORED,
+                includeSystemRefresh = true,
+                appWidgetIds = intArrayOf(2),
+                oldAppWidgetIds = IntArray(0),
+            ),
+        )
+        val validRestored = sanitizeWidgetBroadcastSpec(
+            action = AppWidgetManager.ACTION_APPWIDGET_RESTORED,
+            includeSystemRefresh = true,
+            appWidgetIds = intArrayOf(20),
+            oldAppWidgetIds = intArrayOf(10),
+        )
+        assertArrayEquals(intArrayOf(20), validRestored?.appWidgetIds)
+        assertArrayEquals(intArrayOf(10), validRestored?.oldAppWidgetIds)
+
+        // 4. UPDATE / DELETED / ENABLED / DISABLED / SYSTEM_REFRESH / 차단 액션
+        assertNull(
+            sanitizeWidgetBroadcastSpec(
+                action = AppWidgetManager.ACTION_APPWIDGET_UPDATE,
+                includeSystemRefresh = true,
+                appWidgetIds = null,
+            ),
+        )
+        assertArrayEquals(
+            intArrayOf(7),
+            sanitizeWidgetBroadcastSpec(
+                action = AppWidgetManager.ACTION_APPWIDGET_UPDATE,
+                includeSystemRefresh = false,
+                appWidgetIds = intArrayOf(7),
+            )?.appWidgetIds,
+        )
+        assertNull(
+            sanitizeWidgetBroadcastSpec(
+                action = AppWidgetManager.ACTION_APPWIDGET_DELETED,
+                includeSystemRefresh = true,
+                appWidgetId = -1,
+            ),
+        )
+        assertEquals(
+            8,
+            sanitizeWidgetBroadcastSpec(
+                action = AppWidgetManager.ACTION_APPWIDGET_DELETED,
+                includeSystemRefresh = false,
+                appWidgetId = 8,
+            )?.appWidgetId,
+        )
+        assertEquals(
+            AppWidgetManager.ACTION_APPWIDGET_ENABLED,
+            sanitizeWidgetBroadcastSpec(
+                action = AppWidgetManager.ACTION_APPWIDGET_ENABLED,
+                includeSystemRefresh = false,
+            )?.action,
+        )
+        assertEquals(
+            Intent.ACTION_DATE_CHANGED,
+            sanitizeWidgetBroadcastSpec(
+                action = Intent.ACTION_DATE_CHANGED,
+                includeSystemRefresh = true,
+            )?.action,
+        )
+        assertNull(
+            sanitizeWidgetBroadcastSpec(
+                action = Intent.ACTION_DATE_CHANGED,
+                includeSystemRefresh = false,
+            ),
+        )
+        assertNull(
+            sanitizeWidgetBroadcastSpec(
+                action = GlanceAppWidgetReceiver.ACTION_DEBUG_UPDATE,
+                includeSystemRefresh = true,
+            ),
+        )
     }
 }

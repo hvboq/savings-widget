@@ -773,4 +773,32 @@ class SavingsUiTest {
         )
         assertNull(SavingsPortfolio(listOf(openHousing), today).nearestMaturity)
     }
+
+    @Test fun deepLinkParserRejectsQueryParamsBidiAndInvalidEncodingBoundaries() {
+        val multibyteOver512Bytes = "savingswidget://savings/" + "가".repeat(170) // 24 + 510 = 534 UTF-8 bytes (< 512 chars)
+        val invalid = listOf(
+            "savingswidget://add?",
+            "savingswidget://add#",
+            "savingswidget://portfolio?",
+            "savingswidget://portfolio#",
+            "savingswidget://savings/abc?",
+            "savingswidget://savings/abc?a=1&b=2&c=3",
+            "savingswidget://savings/abc#",
+            multibyteOver512Bytes,
+            "savingswidget://savings/%C0%AF",
+            "savingswidget://savings/%ED%A0%80",
+            "savingswidget://savings/id%E2%80%AE1",
+            "savingswidget://savings/id%E2%81%A61",
+            "savingswidget://savings/id%D8%9C1",
+            "savingswidget://savings/id%E2%80%8E1",
+            "savingswidget://savings/id%E2%80%8F1",
+            "savingswidget://savings/id%C2%851",
+            "savingswidget://savings/id\u202E1",
+        )
+        invalid.forEach { raw ->
+            assertNull("Expected null for '$raw'", parseSavingsDeepLink(raw))
+        }
+        assertEquals("청년 적금", deletionDisplayName(" \u202E청년\u2066 적금\u200F\u061C\n "))
+        assertEquals("적금", deletionDisplayName("\u202E\u2066\u200F\u061C\u0000\u0085"))
+    }
 }
