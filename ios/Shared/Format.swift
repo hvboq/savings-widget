@@ -35,7 +35,7 @@ enum Format {
             if parts.count == 2, let exponent = Int(parts[1]) {
                 let mantissa = parts[0].split(separator: ".")
                 let fraction = mantissa.count > 1 ? String(mantissa[1]) : ""
-                return String(mantissa[0]) + fraction + String(repeating: "0", count: exponent - fraction.count)
+                return String(mantissa[0]) + fraction + String(repeating: "0", count: max(0, exponent - fraction.count))
             }
         }
         guard var decimal = Decimal(string: raw, locale: us) else { return raw }

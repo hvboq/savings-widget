@@ -65,6 +65,7 @@ import com.hvboq.savingswidget.model.Savings
 import com.hvboq.savingswidget.model.SavingsCalculator
 import com.hvboq.savingswidget.model.SavingsType
 import com.hvboq.savingswidget.model.TaxType
+import com.hvboq.savingswidget.model.sanitizeDisplayText
 import com.hvboq.savingswidget.widget.remainingPeriodLabel
 import java.time.LocalDate
 import java.time.YearMonth
@@ -375,7 +376,7 @@ fun SavingsEditScreen(
     }
     val draft = Savings(
         id = id,
-        name = name.text.toString().trim().ifEmpty { "적금" },
+        name = sanitizeDisplayText(name.text.toString()).ifEmpty { "적금" },
         startDate = start,
         maturityDate = maturity,
         currentAmountDate = appliedDate,
@@ -615,6 +616,23 @@ fun SavingsEditScreen(
                         } else {
                             "남은 기간 ${Format.remainingPeriod(today, maturity)}"
                         },
+                        Modifier.padding(horizontal = 16.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                    type == SavingsType.FREE_INSTALLMENT && freeDepositMode == FreeDepositMode.DIRECT -> Text(
+                        if (!maturity.isAfter(today)) {
+                            "만기일 ${Format.fullDate(maturity)} · ${Format.remainingPeriod(today, maturity)}"
+                        } else {
+                            "만기일 ${Format.fullDate(maturity)} · 남은 기간 ${Format.remainingPeriod(today, maturity)}"
+                        },
+                        Modifier.padding(horizontal = 16.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                    status != null -> Text(
+                        "매월 ${start.dayOfMonth}일 · 총 ${status.totalCount}회 납입" +
+                            if (start.dayOfMonth > 28) " · 없는 달은 말일" else "",
                         Modifier.padding(horizontal = 16.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,

@@ -97,6 +97,26 @@ final class SavingsStoreTests: XCTestCase {
         XCTAssertEqual(defaults.string(forKey: SavingsStore.backupKey), "{damaged")
     }
 
+    @MainActor func testUpsertSanitizesNameAndRejectsNegativeRateOrInvalidID() {
+        let store = SavingsStore(defaults: defaults)
+        var negative = item
+        negative.interestRate = -1
+        store.upsert(negative)
+        XCTAssertTrue(store.items.isEmpty)
+
+        var badID = item
+        badID.id = "bad\u{202E}id"
+        store.upsert(badID)
+        XCTAssertTrue(store.items.isEmpty)
+
+        var dirty = item
+        dirty.name = "청년\u{202E}적금\u{0000}"
+        store.upsert(dirty)
+        XCTAssertEqual(store.getAll().first?.name, "청년적금")
+        store.delete(id: "nonexistent")
+        XCTAssertEqual(store.getAll().count, 1)
+    }
+
     @MainActor func testUnencodableUpdatePreservesPreviousSavings() {
         let store = SavingsStore(defaults: defaults)
         store.upsert(item)

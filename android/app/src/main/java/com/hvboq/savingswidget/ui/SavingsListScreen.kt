@@ -72,6 +72,7 @@ import com.hvboq.savingswidget.model.Savings
 import com.hvboq.savingswidget.model.SavingsType
 import com.hvboq.savingswidget.widget.progressFooterDetail
 import com.hvboq.savingswidget.widget.widgetBadgeText
+import com.hvboq.savingswidget.widget.widgetDisplayName
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -623,7 +624,7 @@ private fun SavingsCard(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    savings.name.trim().ifEmpty { "내 적금" },
+                    widgetDisplayName(savings.name),
                     Modifier.weight(1f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

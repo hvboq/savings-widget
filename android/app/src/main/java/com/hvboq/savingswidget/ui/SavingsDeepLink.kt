@@ -1,6 +1,9 @@
 package com.hvboq.savingswidget.ui
 
+import com.hvboq.savingswidget.model.MAX_SAVINGS_ID_UTF8_BYTES
 import com.hvboq.savingswidget.model.Savings
+import com.hvboq.savingswidget.model.containsDisallowedControlOrBidiOrLoneSurrogate
+import com.hvboq.savingswidget.model.isValidSavingsId
 import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.nio.ByteBuffer
@@ -11,7 +14,7 @@ import java.util.Locale
 import java.util.UUID
 
 internal const val MAX_DEEP_LINK_URI_LENGTH = 512
-internal const val MAX_SAVINGS_ID_LENGTH = 128
+internal const val MAX_SAVINGS_ID_LENGTH = MAX_SAVINGS_ID_UTF8_BYTES
 
 internal sealed interface SavingsDeepLink {
     data object Add : SavingsDeepLink
@@ -51,15 +54,25 @@ internal fun createDeepLinkRequest(
  * - `savingswidget://portfolio`
  */
 internal fun parseSavingsDeepLink(rawUri: String?): SavingsDeepLink? {
-    if (rawUri.isNullOrBlank() || rawUri.length > MAX_DEEP_LINK_URI_LENGTH) return null
+    if (rawUri.isNullOrBlank() ||
+        rawUri.length > MAX_DEEP_LINK_URI_LENGTH ||
+        rawUri.toByteArray(StandardCharsets.UTF_8).size > MAX_DEEP_LINK_URI_LENGTH
+    ) {
+        return null
+    }
+    if ('?' in rawUri || '#' in rawUri || containsDisallowedControlOrBidiOrLoneSurrogate(rawUri)) return null
+
     val uri = runCatching { URI(rawUri) }.getOrNull() ?: return null
-    if (!uri.scheme.equals("savingswidget", ignoreCase = true)) return null
+    val scheme = uri.scheme ?: return null
+    if (!scheme.equals("savingswidget", ignoreCase = true)) return null
     if (uri.isOpaque) return null
     if (uri.rawUserInfo != null || uri.port != -1 || uri.rawQuery != null || uri.rawFragment != null) return null
 
     val host = uri.host ?: return null
     if (uri.rawAuthority != host) return null
     val rawPath = uri.rawPath.orEmpty()
+    val prefix = "$scheme://"
+    if (!rawUri.startsWith(prefix) || rawUri.substring(prefix.length) != host + rawPath) return null
 
     return when (host.lowercase(Locale.ROOT)) {
         "add" -> if (rawPath.isEmpty()) SavingsDeepLink.Add else null
@@ -69,10 +82,7 @@ internal fun parseSavingsDeepLink(rawUri: String?): SavingsDeepLink? {
             val segment = rawPath.substring(1)
             if (segment.isEmpty() || '/' in segment) return null
             val decoded = decodePercentEncodedUtf8(segment) ?: return null
-            if (decoded.isEmpty() ||
-                decoded.toByteArray(StandardCharsets.UTF_8).size > MAX_SAVINGS_ID_LENGTH ||
-                decoded.any { it.code < 0x20 || it.code == 0x7F }
-            ) {
+            if (!isValidSavingsId(decoded)) {
                 null
             } else {
                 SavingsDeepLink.Edit(decoded)

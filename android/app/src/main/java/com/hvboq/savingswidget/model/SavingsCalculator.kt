@@ -47,15 +47,21 @@ object SavingsCalculator {
     fun depositDates(startDate: LocalDate, maturityDate: LocalDate): List<LocalDate> {
         val dates = ArrayList<LocalDate>()
         for (k in 0 until MAX_DEPOSITS) {
-            val date = startDate.plusMonths(k.toLong())
+            val date = safePlusMonths(startDate, k.toLong()) ?: break
             if (!date.isBefore(maturityDate)) break
             dates += date
         }
         return dates
     }
 
-    fun openEndedDepositDates(startDate: LocalDate): List<LocalDate> =
-        List(MAX_DEPOSITS) { startDate.plusMonths(it.toLong()) }
+    fun openEndedDepositDates(startDate: LocalDate): List<LocalDate> {
+        val dates = ArrayList<LocalDate>(MAX_DEPOSITS)
+        for (k in 0 until MAX_DEPOSITS) {
+            val date = safePlusMonths(startDate, k.toLong()) ?: break
+            dates += date
+        }
+        return dates
+    }
 
     fun projectedPrincipalAtMaturity(estimatedPrincipal: Long, remainingCount: Int, monthlyAmount: Long): Long =
         BigDecimal.valueOf(estimatedPrincipal)
@@ -99,7 +105,7 @@ object SavingsCalculator {
             val dates = openEndedDepositDates(savings.startDate)
             val paid = dates.count { !it.isAfter(today) }
             val sinceBase = dates.count { it.isAfter(savings.currentAmountDate) && !it.isAfter(today) }
-            val principal = savings.currentAmount + savings.monthlyAmount * sinceBase
+            val principal = saturatingAdd(savings.currentAmount, saturatingMultiply(savings.monthlyAmount, sinceBase.toLong()))
             val progress = if (savings.finalAmount > 0L) {
                 (principal.toDouble() / savings.finalAmount.toDouble()).coerceIn(0.0, 1.0)
             } else {
@@ -145,7 +151,7 @@ object SavingsCalculator {
             val dates = depositDates(savings.startDate, savings.maturityDate)
             val paid = dates.count { !it.isAfter(today) }
             val sinceBase = dates.count { it.isAfter(savings.currentAmountDate) && !it.isAfter(today) }
-            val principal = savings.currentAmount + savings.monthlyAmount * sinceBase
+            val principal = saturatingAdd(savings.currentAmount, saturatingMultiply(savings.monthlyAmount, sinceBase.toLong()))
             val matured = !today.isBefore(savings.maturityDate)
             val progress = when {
                 matured -> 1.0
@@ -187,7 +193,7 @@ object SavingsCalculator {
         maturityDate: LocalDate,
         monthlyAmount: Long,
         today: LocalDate,
-    ): Long = monthlyAmount * depositDates(startDate, maturityDate).count { !it.isAfter(today) }
+    ): Long = saturatingMultiply(monthlyAmount, depositDates(startDate, maturityDate).count { !it.isAfter(today) }.toLong())
 
     /**
      * 정액적립식 적금의 단리 기준 예상 만기 금액(세후).
@@ -200,13 +206,24 @@ object SavingsCalculator {
         taxRate: Double = INTEREST_TAX_RATE,
         monthlyBenefit: Long = 0L,
     ): Long {
+        if (depositCount <= 0 || (monthlyAmount <= 0L && monthlyBenefit <= 0L)) return 0L
+        val count = depositCount.toLong()
+        val principal = saturatingMultiply(monthlyAmount.coerceAtLeast(0L), count)
+        val benefit = saturatingMultiply(monthlyBenefit.coerceAtLeast(0L), count)
+        val baseTotal = saturatingAdd(principal, benefit)
+        if (monthlyAmount <= 0L || !annualRatePercent.isFinite() || annualRatePercent <= 0.0 || !taxRate.isFinite()) {
+            return baseTotal
+        }
+        val safeTaxRate = taxRate.coerceIn(0.0, 1.0)
+        val netWon = if (depositCount <= MAX_DEPOSITS) {
+            exactInterest(monthlyAmount, annualRatePercent, count * (count + 1L), 2400L, safeTaxRate)
+        } else null
+        if (netWon != null) return saturatingAdd(baseTotal, netWon)
         val n = depositCount.toDouble()
         val interest = monthlyAmount * annualRatePercent * n * (n + 1) / 2400.0
-        val benefit = monthlyBenefit.coerceAtLeast(0L) * depositCount.coerceAtLeast(0)
-        val netWon = if (depositCount in 0..MAX_DEPOSITS) {
-            exactInterest(monthlyAmount, annualRatePercent, depositCount.toLong() * (depositCount + 1L), 2400L, taxRate)
-        } else null
-        return monthlyAmount * depositCount + benefit + (netWon ?: floor(interest * (1 - taxRate) + 1e-6).toLong())
+        if (interest.isInfinite() && interest > 0.0) return Long.MAX_VALUE
+        if (!interest.isFinite() || interest <= 0.0) return baseTotal
+        return saturatingAdd(baseTotal, saturateNonNegativeToLong(floor(interest * (1.0 - safeTaxRate) + 1e-6)))
     }
 
     /**
@@ -221,14 +238,53 @@ object SavingsCalculator {
         taxRate: Double = INTEREST_TAX_RATE,
     ): Long {
         if (!maturityDate.isAfter(startDate) || principal <= 0L) return principal.coerceAtLeast(0L)
+        if (!annualRatePercent.isFinite() || annualRatePercent <= 0.0 || !taxRate.isFinite()) return principal
+        val safeTaxRate = taxRate.coerceIn(0.0, 1.0)
         val rawMonths = (maturityDate.year.toLong() - startDate.year.toLong()) * 12L +
             (maturityDate.monthValue - startDate.monthValue).toLong()
-        val wholeMonths = rawMonths in 1L..MAX_DEPOSITS.toLong() && startDate.plusMonths(rawMonths) == maturityDate
+        val wholeMonths = rawMonths in 1L..MAX_DEPOSITS.toLong() && safePlusMonths(startDate, rawMonths) == maturityDate
         val duration = if (wholeMonths) rawMonths else ChronoUnit.DAYS.between(startDate, maturityDate)
         val divisor = if (wholeMonths) 1200L else 36500L
-        val netWon = exactInterest(principal, annualRatePercent, duration, divisor, taxRate)
+        val netWon = exactInterest(principal, annualRatePercent, duration, divisor, safeTaxRate)
+        if (netWon != null) return saturatingAdd(principal, netWon)
         val gross = principal * annualRatePercent * duration / divisor.toDouble()
-        return principal + (netWon ?: floor(gross * (1 - taxRate) + 1e-6).toLong())
+        if (gross.isInfinite() && gross > 0.0) return Long.MAX_VALUE
+        if (!gross.isFinite() || gross <= 0.0) return principal
+        return saturatingAdd(principal, saturateNonNegativeToLong(floor(gross * (1.0 - safeTaxRate) + 1e-6)))
+    }
+
+    private fun safePlusMonths(date: LocalDate, months: Long): LocalDate? {
+        val targetMonths = date.year.toLong() * 12L + (date.monthValue - 1).toLong() + months
+        val minMonths = LocalDate.MIN.year.toLong() * 12L
+        val maxMonths = LocalDate.MAX.year.toLong() * 12L + 11L
+        if (targetMonths !in minMonths..maxMonths) return null
+        return date.plusMonths(months)
+    }
+
+    private fun saturatingAdd(a: Long, b: Long): Long {
+        val result = a + b
+        return if (((a xor result) and (b xor result)) < 0L) {
+            if (b >= 0L) Long.MAX_VALUE else Long.MIN_VALUE
+        } else {
+            result
+        }
+    }
+
+    private fun saturatingMultiply(a: Long, b: Long): Long {
+        if (a == 0L || b == 0L) return 0L
+        if ((a == Long.MIN_VALUE && b == -1L) || (b == Long.MIN_VALUE && a == -1L)) return Long.MAX_VALUE
+        val result = a * b
+        return if (result / b != a) {
+            if ((a > 0L) == (b > 0L)) Long.MAX_VALUE else Long.MIN_VALUE
+        } else {
+            result
+        }
+    }
+
+    private fun saturateNonNegativeToLong(value: Double): Long {
+        if (value.isNaN() || value <= 0.0) return 0L
+        if (value >= Long.MAX_VALUE.toDouble()) return Long.MAX_VALUE
+        return value.toLong()
     }
 
     // 입력 가능한 금액과 소수 세 자리 이율·세율만 십진수로 계산한다.

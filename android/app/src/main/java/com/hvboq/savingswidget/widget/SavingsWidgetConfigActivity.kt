@@ -68,6 +68,7 @@ import com.hvboq.savingswidget.model.Format
 import com.hvboq.savingswidget.model.Savings
 import com.hvboq.savingswidget.model.SavingsCalculator
 import com.hvboq.savingswidget.model.SavingsType
+import com.hvboq.savingswidget.model.isValidSavingsId
 import com.hvboq.savingswidget.ui.CupertinoBar
 import com.hvboq.savingswidget.ui.CupertinoNavTextButton
 import com.hvboq.savingswidget.ui.CupertinoTheme
@@ -79,6 +80,20 @@ import com.hvboq.savingswidget.ui.rememberCurrentLocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+
+/**
+ * 외부 앱의 임의 인텐트 호출을 차단하기 위해 `APPWIDGET_CONFIGURE` 액션,
+ * 양수 위젯 ID, 단일 적금 위젯 프로바이더 소유권을 모두 확인한다.
+ */
+internal fun <P : Any> isValidWidgetConfigRequest(
+    action: String?,
+    appWidgetId: Int,
+    provider: P?,
+    expectedProvider: P,
+): Boolean =
+    action == AppWidgetManager.ACTION_APPWIDGET_CONFIGURE &&
+        appWidgetId > AppWidgetManager.INVALID_APPWIDGET_ID &&
+        provider == expectedProvider
 
 /** 위젯을 추가하거나 길게 눌러 재설정할 때 표시할 적금을 고르는 화면 */
 class SavingsWidgetConfigActivity : ComponentActivity() {
@@ -100,16 +115,18 @@ class SavingsWidgetConfigActivity : ComponentActivity() {
         // 사용자가 그냥 나가면 위젯이 추가되지 않도록 기본값은 취소
         setResult(RESULT_CANCELED, resultIntent)
 
-        val glanceId = if (appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+        val expectedProvider = ComponentName(this, SavingsWidgetReceiver::class.java)
+        val provider = if (appWidgetId > AppWidgetManager.INVALID_APPWIDGET_ID) {
+            AppWidgetManager.getInstance(this).getAppWidgetInfo(appWidgetId)?.provider
+        } else {
+            null
+        }
+        val glanceId = if (isValidWidgetConfigRequest(intent?.action, appWidgetId, provider, expectedProvider)) {
             runCatching { GlanceAppWidgetManager(this).getGlanceIdBy(intent) }.getOrNull()
         } else {
             null
         }
-        if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID ||
-            AppWidgetManager.getInstance(this).getAppWidgetInfo(appWidgetId)?.provider !=
-                ComponentName(this, SavingsWidgetReceiver::class.java) ||
-            glanceId == null
-        ) {
+        if (glanceId == null) {
             finish()
             return
         }
@@ -164,8 +181,9 @@ class SavingsWidgetConfigActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 updateAppWidgetState(this@SavingsWidgetConfigActivity, glanceId) { prefs ->
-                    if (savingsId != null) {
-                        prefs[SavingsAppWidget.SAVINGS_ID_KEY] = savingsId
+                    val validSavingsId = savingsId?.takeIf(::isValidSavingsId)
+                    if (validSavingsId != null) {
+                        prefs[SavingsAppWidget.SAVINGS_ID_KEY] = validSavingsId
                     } else {
                         prefs.remove(SavingsAppWidget.SAVINGS_ID_KEY)
                     }
@@ -302,7 +320,7 @@ private fun WidgetConfigScreen(
                                 ) {
                                     Column(Modifier.weight(1f)) {
                                         Text(
-                                            text = savings.name.trim().ifEmpty { "내 적금" },
+                                            text = widgetDisplayName(savings.name),
                                             style = MaterialTheme.typography.titleMedium,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,

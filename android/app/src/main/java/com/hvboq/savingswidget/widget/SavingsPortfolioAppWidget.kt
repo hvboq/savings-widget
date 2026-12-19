@@ -79,7 +79,7 @@ internal data class PortfolioSavingsRecord(
     val savings: Savings,
     val status: SavingsStatus,
 ) {
-    val name: String get() = savings.name.trim().ifEmpty { "내 적금" }
+    val name: String get() = widgetDisplayName(savings.name)
 }
 
 /** iOS `WidgetPortfolioSnapshot`과 동일한 규칙으로 전체 적금을 집계한다. */

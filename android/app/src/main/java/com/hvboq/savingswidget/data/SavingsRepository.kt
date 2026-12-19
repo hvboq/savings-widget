@@ -12,6 +12,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.hvboq.savingswidget.model.Savings
 import com.hvboq.savingswidget.model.SavingsJson
 import com.hvboq.savingswidget.model.isValidSavingsId
+import com.hvboq.savingswidget.model.stripControlAndBidiChars
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -36,12 +37,14 @@ class SavingsRepository internal constructor(private val dataStore: DataStore<Pr
     suspend fun getAll(): List<Savings> = savings.first()
 
     suspend fun upsert(item: Savings) {
-        if (!item.interestRate.isFinite() || !isValidSavingsId(item.id)) return
+        if (!item.interestRate.isFinite() || item.interestRate < 0.0 || !isValidSavingsId(item.id)) return
+        val sanitizedItem = item.copy(name = stripControlAndBidiChars(item.name))
         dataStore.edit { prefs ->
             val items = prefs.readForWrite().toMutableList()
-            val index = items.indexOfFirst { it.id == item.id }
-            if (index >= 0) items[index] = item else items += item
-            prefs[KEY] = SavingsJson.encode(items)
+            val index = items.indexOfFirst { it.id == sanitizedItem.id }
+            if (index >= 0) items[index] = sanitizedItem else items += sanitizedItem
+            val encoded = runCatching { SavingsJson.encode(items) }.getOrNull() ?: return@edit
+            prefs[KEY] = encoded
         }
     }
 
@@ -49,7 +52,10 @@ class SavingsRepository internal constructor(private val dataStore: DataStore<Pr
         dataStore.edit { prefs ->
             // 읽을 수 없는 데이터는 지울 항목도 알 수 없으므로 그대로 둔다.
             val items = SavingsJson.decodeOrNull(prefs[KEY]) ?: return@edit
-            prefs[KEY] = SavingsJson.encode(items.filterNot { it.id == id })
+            val filtered = items.filterNot { it.id == id }
+            if (filtered.size == items.size) return@edit
+            val encoded = runCatching { SavingsJson.encode(filtered) }.getOrNull() ?: return@edit
+            prefs[KEY] = encoded
         }
     }
 

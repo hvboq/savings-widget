@@ -23,16 +23,21 @@ final class SavingsStore {
     func getAll() -> [Savings] { Self.loadAll(defaults: defaults) }
 
     func upsert(_ item: Savings) {
+        guard item.interestRate.isFinite, item.interestRate >= 0, Savings.isValidID(item.id) else { return }
+        var sanitized = item
+        sanitized.name = Savings.stripControlAndBidi(item.name)
         var all = readForWrite()
-        if let index = all.firstIndex(where: { $0.id == item.id }) { all[index] = item }
-        else { all.append(item) }
+        if let index = all.firstIndex(where: { $0.id == sanitized.id }) { all[index] = sanitized }
+        else { all.append(sanitized) }
         save(all)
     }
 
     func delete(id: String) {
         // 읽을 수 없는 데이터는 지울 항목도 알 수 없으므로 그대로 둔다.
         guard let all = SavingsJson.decodeOrNil(defaults.string(forKey: Self.key)) else { return }
-        save(all.filter { $0.id != id })
+        let filtered = all.filter { $0.id != id }
+        guard filtered.count != all.count else { return }
+        save(filtered)
     }
 
     /// 읽을 수 없는 기존 데이터는 덮어쓰기 전에 백업 키로 옮겨 복구할 수 있게 둔다.

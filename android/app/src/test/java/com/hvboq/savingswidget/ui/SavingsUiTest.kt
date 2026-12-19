@@ -240,6 +240,9 @@ class SavingsUiTest {
 
     @Test fun deepLinkIntentGuardSkipsHistoryReplays() {
         assertTrue(shouldHandleDeepLinkIntent(0))
+        assertTrue(shouldHandleDeepLinkIntent(0, Intent.ACTION_VIEW))
+        assertFalse(shouldHandleDeepLinkIntent(0, Intent.ACTION_MAIN))
+        assertFalse(shouldHandleDeepLinkIntent(0, null))
         assertTrue(shouldHandleDeepLinkIntent(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         assertFalse(shouldHandleDeepLinkIntent(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY))
         assertFalse(
@@ -247,6 +250,22 @@ class SavingsUiTest {
                 Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY,
             ),
         )
+    }
+
+    @Test fun deepLinkParserRejectsBidiAndLoneSurrogatesAndUtf8Overflow() {
+        listOf(
+            "savingswidget://savings/id\u202E1",
+            "savingswidget://savings/id%E2%80%AE1",
+            "savingswidget://savings/id\uD8001",
+            "savingswidget://savings/" + "가".repeat(43), // 129 UTF-8 bytes
+        ).forEach { raw ->
+            assertNull("Expected null for '$raw'", parseSavingsDeepLink(raw))
+        }
+        assertEquals(
+            SavingsDeepLink.Edit("가".repeat(42)), // 126 UTF-8 bytes
+            parseSavingsDeepLink("savingswidget://savings/" + "가".repeat(42)),
+        )
+        assertEquals("청년적금", deletionDisplayName("  청년\u202E적금\u0000  "))
     }
 
     @Test fun initialRateInputPreservesThreeDecimalsAndBlanksNonPositiveOrNonFinite() {

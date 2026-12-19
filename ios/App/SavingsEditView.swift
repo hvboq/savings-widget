@@ -390,8 +390,8 @@ struct SavingsEditView: View {
     }
 
     init(item: Savings, existing: Bool, today: CalendarDate, onSave: @escaping (Savings) -> Void, onDelete: @escaping () -> Void) {
-        let trimmedName = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        deletionName = trimmedName.isEmpty ? "적금" : trimmedName
+        let sanitizedName = Savings.sanitizeDisplayText(item.name)
+        deletionName = sanitizedName.isEmpty ? "적금" : sanitizedName
         _isExisting = State(initialValue: existing)
         initialHousingHasMaturity = existing && item.type == .housing ? item.hasMaturity : nil
         _presetsSkipped = State(initialValue: existing)
@@ -823,7 +823,7 @@ struct SavingsEditView: View {
                         var saved = Self.normalizedForSave(effectiveDraft)
                         let saveDate = CalendarDate.today
                         Self.rebaseDraftIfNeeded(&saved, to: saveDate)
-                        let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let name = Savings.sanitizeDisplayText(draft.name)
                         saved.name = name.isEmpty ? "적금" : name
                         onSave(saved)
                     }

@@ -40,6 +40,7 @@ import com.hvboq.savingswidget.widget.progressFooterDetail
 import com.hvboq.savingswidget.widget.remainingPeriodLabel
 import com.hvboq.savingswidget.widget.widgetAmountLabel
 import com.hvboq.savingswidget.widget.widgetBadgeText
+import com.hvboq.savingswidget.widget.widgetDisplayName
 import java.time.LocalDate
 
 enum class WidgetPreviewSize(val label: String) {
@@ -130,7 +131,7 @@ private fun PreviewRow(draft: Savings, status: SavingsStatus, today: LocalDate) 
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                draft.name,
+                widgetDisplayName(draft.name),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelSmall,
@@ -185,7 +186,7 @@ private fun PreviewBalance(
     Column(modifier.fillMaxWidth().heightIn(min = 130.dp), verticalArrangement = Arrangement.SpaceBetween) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                draft.name,
+                widgetDisplayName(draft.name),
                 Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

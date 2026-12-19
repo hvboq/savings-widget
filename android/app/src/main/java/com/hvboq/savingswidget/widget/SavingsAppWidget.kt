@@ -63,6 +63,8 @@ import com.hvboq.savingswidget.model.Savings
 import com.hvboq.savingswidget.model.SavingsCalculator
 import com.hvboq.savingswidget.model.SavingsStatus
 import com.hvboq.savingswidget.model.SavingsType
+import com.hvboq.savingswidget.model.isValidSavingsId
+import com.hvboq.savingswidget.model.sanitizeDisplayText
 import java.time.LocalDate
 
 class SavingsAppWidget : GlanceAppWidget() {
@@ -169,14 +171,21 @@ internal fun GlanceModifier.roundedBackground(
         )
     }
 
-internal fun resolveWidgetSavings(selectedId: String?, items: List<Savings>): Savings? =
-    items.firstOrNull { it.id == selectedId } ?: items.firstOrNull()
+internal const val MAX_WIDGET_DISPLAY_NAME_LENGTH = 60
+
+internal fun widgetDisplayName(name: String): String =
+    sanitizeDisplayText(name).ifEmpty { "내 적금" }.take(MAX_WIDGET_DISPLAY_NAME_LENGTH)
+
+internal fun resolveWidgetSavings(selectedId: String?, items: List<Savings>): Savings? {
+    val validId = selectedId?.takeIf(::isValidSavingsId)
+    return (if (validId != null) items.firstOrNull { it.id == validId } else null) ?: items.firstOrNull()
+}
 
 internal fun savingsDeepLinkString(
     savingsId: String?,
     encodeSegment: (String) -> String = { Uri.encode(it) },
 ): String =
-    if (savingsId.isNullOrEmpty()) {
+    if (savingsId.isNullOrEmpty() || !isValidSavingsId(savingsId)) {
         "savingswidget://add"
     } else {
         "savingswidget://savings/${encodeSegment(savingsId)}"
@@ -269,7 +278,7 @@ private fun ColumnScope.Summary(
     fontScale: Float,
 ) {
     val amount = Format.won(status.displayAmount)
-    Header(savings.name.trim().ifEmpty { "내 적금" }, savings, status, fontScale)
+    Header(widgetDisplayName(savings.name), savings, status, fontScale)
     Spacer(GlanceModifier.defaultWeight())
     AmountLabel(savings, status, fontScale)
     Text(
@@ -391,7 +400,7 @@ private fun RowContent(
     ) {
         Column(modifier = GlanceModifier.defaultWeight()) {
             Text(
-                text = savings.name.trim().ifEmpty { "내 적금" },
+                text = widgetDisplayName(savings.name),
                 style = widgetTextStyle(widgetSp(11f, fontScale), GlanceTheme.colors.onSurfaceVariant, bold = true),
                 maxLines = 1,
             )

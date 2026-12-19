@@ -66,20 +66,24 @@ jobs:
     if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'android'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: android
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: 21
 
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
 
-      - uses: ruby/setup-ruby@v1
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
         with:
           ruby-version: "3.3"
           working-directory: android
@@ -101,20 +105,45 @@ jobs:
           if [ -z "$version_name" ] && [ "$EVENT_NAME" = "push" ]; then
             version_name="${REF_NAME#v}"
           fi
-          if [ -n "$version_name" ] && ! [[ "$version_name" =~ ^[0-9A-Za-z._+-]+$ ]]; then
-            echo "::error::유효하지 않은 version_name입니다: $version_name"
-            exit 1
+          if [ -n "$version_name" ]; then
+            if ! [[ "$version_name" =~ ^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$ ]] || [[ "$version_name" == *".."* ]]; then
+              echo "::error::유효하지 않은 version_name 형식입니다. (최대 64자, 영숫자로 시작하며 '..' 없는 [0-9A-Za-z._+-] 만 허용)"
+              exit 1
+            fi
           fi
 
           build_number="${INPUT_BUILD_NUMBER:-$RUN_NUMBER}"
           if ! [[ "$build_number" =~ ^[1-9][0-9]*$ ]] || [ "${#build_number}" -gt 10 ] || [ "$build_number" -gt 2100000000 ]; then
-            echo "::error::build_number는 1..2100000000 범위의 양의 정수여야 합니다: $build_number"
+            echo "::error::build_number는 1..2100000000 범위의 양의 정수여야 합니다."
             exit 1
           fi
 
           android_build_type="${INPUT_ANDROID_BUILD_TYPE:-release}"
+          case "$android_build_type" in
+            release|debug) ;;
+            *)
+              echo "::error::유효하지 않은 android_build_type 값입니다. (release, debug 중 하나여야 합니다)"
+              exit 1
+              ;;
+          esac
+
           android_format="${INPUT_ANDROID_FORMAT:-both}"
+          case "$android_format" in
+            both|apk|aab) ;;
+            *)
+              echo "::error::유효하지 않은 android_format 값입니다. (both, apk, aab 중 하나여야 합니다)"
+              exit 1
+              ;;
+          esac
+
           deploy_mode="${INPUT_DEPLOY:-none}"
+          case "$deploy_mode" in
+            none|store) ;;
+            *)
+              echo "::error::유효하지 않은 deploy 값입니다. (none, store 중 하나여야 합니다)"
+              exit 1
+              ;;
+          esac
           if [ "$deploy_mode" = "store" ] && [ "$android_build_type" != "release" ]; then
             echo "::error::Google Play 업로드에는 android_build_type=release가 필요합니다."
             exit 1
@@ -160,8 +189,12 @@ jobs:
           fi
 
           if [ "$keystore_count" -eq 4 ]; then
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "${RUNNER_TEMP}/release.jks"
+            (
+              umask 077
+              printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "${RUNNER_TEMP}/release.jks"
+            )
             if [ ! -s "${RUNNER_TEMP}/release.jks" ]; then
+              rm -f "${RUNNER_TEMP}/release.jks"
               echo "::error::디코딩된 Android 키스토어가 비어 있습니다."
               exit 1
             fi
@@ -172,8 +205,12 @@ jobs:
           fi
 
           if [ "$DEPLOY_MODE" = "store" ]; then
-            printf '%s' "$GOOGLE_PLAY_JSON_KEY_BASE64" | tr -d '\r\n ' | base64 -d > "${RUNNER_TEMP}/play-key.json"
+            (
+              umask 077
+              printf '%s' "$GOOGLE_PLAY_JSON_KEY_BASE64" | tr -d '\r\n ' | base64 -d > "${RUNNER_TEMP}/play-key.json"
+            )
             if [ ! -s "${RUNNER_TEMP}/play-key.json" ]; then
+              rm -f "${RUNNER_TEMP}/play-key.json"
               echo "::error::디코딩된 Google Play 서비스 계정 키가 비어 있습니다."
               exit 1
             fi
@@ -202,14 +239,15 @@ jobs:
 
       - name: Upload Android test reports
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: android-fastlane-test-reports
           path: android/app/build/reports/tests/
           if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload Android build artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: android-fastlane-build
           path: |
@@ -217,26 +255,31 @@ jobs:
             android/build/fastlane/*.aab
             android/build/fastlane/*-mapping.txt
           if-no-files-found: error
+          retention-days: 14
 
   ios:
     name: iOS Fastlane Build
     if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'ios'
     runs-on: macos-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: ios
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
-      - uses: ruby/setup-ruby@v1
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
         with:
           ruby-version: "3.3"
           working-directory: ios
           bundler-cache: true
 
       - name: Install XcodeGen
-        run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+        run: bash scripts/install-ci-xcodegen.sh
 
       - name: Resolve version and build options
         env:
@@ -253,19 +296,36 @@ jobs:
           if [ -z "$version_name" ] && [ "$EVENT_NAME" = "push" ]; then
             version_name="${REF_NAME#v}"
           fi
-          if [ -n "$version_name" ] && ! [[ "$version_name" =~ ^[0-9A-Za-z._+-]+$ ]]; then
-            echo "::error::유효하지 않은 version_name입니다: $version_name"
-            exit 1
+          if [ -n "$version_name" ]; then
+            if ! [[ "$version_name" =~ ^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$ ]] || [[ "$version_name" == *".."* ]]; then
+              echo "::error::유효하지 않은 version_name 형식입니다. (최대 64자, 영숫자로 시작하며 '..' 없는 [0-9A-Za-z._+-] 만 허용)"
+              exit 1
+            fi
           fi
 
           build_number="${INPUT_BUILD_NUMBER:-$RUN_NUMBER}"
           if ! [[ "$build_number" =~ ^[1-9][0-9]*$ ]] || [ "${#build_number}" -gt 10 ] || [ "$build_number" -gt 2100000000 ]; then
-            echo "::error::build_number는 1..2100000000 범위의 양의 정수여야 합니다: $build_number"
+            echo "::error::build_number는 1..2100000000 범위의 양의 정수여야 합니다."
             exit 1
           fi
 
           ios_export_method="${INPUT_IOS_EXPORT_METHOD:-app-store}"
+          case "$ios_export_method" in
+            app-store|ad-hoc|development) ;;
+            *)
+              echo "::error::유효하지 않은 ios_export_method 값입니다. (app-store, ad-hoc, development 중 하나여야 합니다)"
+              exit 1
+              ;;
+          esac
+
           deploy_mode="${INPUT_DEPLOY:-none}"
+          case "$deploy_mode" in
+            none|store) ;;
+            *)
+              echo "::error::유효하지 않은 deploy 값입니다. (none, store 중 하나여야 합니다)"
+              exit 1
+              ;;
+          esac
           if [ "$deploy_mode" = "store" ] && [ "$ios_export_method" != "app-store" ]; then
             echo "::error::App Store 업로드는 ios_export_method=app-store만 지원합니다."
             exit 1
@@ -325,6 +385,10 @@ jobs:
 
           has_match=false
           if [ -n "${MATCH_GIT_URL:-}" ]; then
+            if [[ ! "$MATCH_GIT_URL" =~ ^https://[^[:space:]@[:cntrl:]]+$ ]]; then
+              echo "::error::MATCH_GIT_URL은 자격 증명이 포함되지 않은 안전한 https:// URL이어야 합니다."
+              exit 1
+            fi
             has_match=true
           elif [ -n "${MATCH_PASSWORD:-}" ] || [ -n "${MATCH_GIT_BASIC_AUTHORIZATION:-}" ]; then
             echo "::error::iOS Match 서명 시크릿이 일부만 설정되었습니다. MATCH_GIT_URL 없이 MATCH_PASSWORD 또는 MATCH_GIT_BASIC_AUTHORIZATION만 설정할 수 없습니다."
@@ -356,16 +420,21 @@ jobs:
             bundle exec fastlane build_unsigned
           fi
 
+      - name: Clean up temporary signing files
+        if: always()
+        run: rm -rf "${TMPDIR:-/tmp}"/savingswidget-signing*
+
       - name: Upload iOS test reports
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ios-fastlane-test-reports
           path: ios/build/fastlane/test_output/
           if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload iOS build artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ios-fastlane-build
           path: |
@@ -373,21 +442,23 @@ jobs:
             ios/build/fastlane/*.dSYM.zip
             ios/build/fastlane/*.xcarchive.zip
           if-no-files-found: error
+          retention-days: 14
 
   github-release:
     name: Publish GitHub Release
     needs: [android, ios]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: android-fastlane-build
           path: dist/android
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ios-fastlane-build
           path: dist/ios
@@ -398,7 +469,11 @@ jobs:
           TAG_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          mapfile -t files < <(find dist -type f | sort)
+          if ! [[ "$TAG_NAME" =~ ^v[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$ ]] || [[ "$TAG_NAME" == *".."* ]]; then
+            echo "::error::유효하지 않은 릴리스 태그 형식입니다."
+            exit 1
+          fi
+          mapfile -t files < <(find dist -maxdepth 2 -type f | sort)
           if [ "${#files[@]}" -eq 0 ]; then
             echo "::error::릴리스에 업로드할 아티팩트가 없습니다."
             exit 1

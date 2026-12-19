@@ -25,8 +25,8 @@ struct SavingsListView: View {
     }
 
     static func deletionDisplayName(for item: Savings) -> String {
-        let trimmed = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "적금" : trimmed
+        let sanitized = Savings.sanitizeDisplayText(item.name)
+        return sanitized.isEmpty ? "적금" : sanitized
     }
 
     static func resolveDeepLink(_ url: URL, items: [Savings]) -> DeepLinkEffect {
@@ -315,8 +315,8 @@ private struct SavingsRow: View {
         }()
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                let title = s.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                Text(title.isEmpty ? "내 적금" : title).font(.headline).lineLimit(1)
+                let title = Savings.sanitizeDisplayText(s.name)
+                Text(title.isEmpty ? "내 적금" : String(title.prefix(WidgetSavingsRecord.maxDisplayNameLength))).font(.headline).lineLimit(1)
                 Spacer(minLength: 4)
                 Text(widgetRecord.badgeText)
                     .font(.caption.bold()).fixedSize()

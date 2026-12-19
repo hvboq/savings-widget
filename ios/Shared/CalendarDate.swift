@@ -2,12 +2,19 @@ import Foundation
 
 /// A proleptic Gregorian date. Only the UI converts it to an instant.
 struct CalendarDate: Hashable, Comparable, Codable, Sendable {
+    static let minYear = -999_999_999
+    static let maxYear = 999_999_999
+    static let minDate = CalendarDate(minYear, 1, 1)
+    static let maxDate = CalendarDate(maxYear, 12, 31)
+
     let year: Int
     let month: Int
     let day: Int
 
     init(_ year: Int, _ month: Int, _ day: Int) {
-        precondition((1...12).contains(month) && (1...Self.monthLength(year, month)).contains(day))
+        precondition((Self.minYear...Self.maxYear).contains(year) &&
+                     (1...12).contains(month) &&
+                     (1...Self.monthLength(year, month)).contains(day))
         self.year = year
         self.month = month
         self.day = day
@@ -25,11 +32,32 @@ struct CalendarDate: Hashable, Comparable, Codable, Sendable {
         (lhs.year, lhs.month, lhs.day) < (rhs.year, rhs.month, rhs.day)
     }
 
-    func plusMonths(_ months: Int) -> Self {
-        let index = year * 12 + month - 1 + months
-        let y = (index < 0 ? index - 11 : index) / 12
+    func addingMonthsIfValid(_ months: Int) -> Self? {
+        let (yearMonths, mulOverflow) = year.multipliedReportingOverflow(by: 12)
+        guard !mulOverflow else { return nil }
+        let (baseIndex, baseOverflow) = yearMonths.addingReportingOverflow(month - 1)
+        guard !baseOverflow else { return nil }
+        let (index, addOverflow) = baseIndex.addingReportingOverflow(months)
+        guard !addOverflow else { return nil }
+        let adjusted: Int
+        if index < 0 {
+            let (shifted, subOverflow) = index.subtractingReportingOverflow(11)
+            guard !subOverflow else { return nil }
+            adjusted = shifted
+        } else {
+            adjusted = index
+        }
+        let y = adjusted / 12
+        guard (Self.minYear...Self.maxYear).contains(y) else { return nil }
         let m = index - y * 12 + 1
         return Self(y, m, min(day, Self.monthLength(y, m)))
+    }
+
+    func plusMonths(_ months: Int) -> Self {
+        if let valid = addingMonthsIfValid(months) {
+            return valid
+        }
+        return months >= 0 ? Self.maxDate : Self.minDate
     }
 
     // Count days from March 1 of year zero using complete 400-year Gregorian cycles.
@@ -44,7 +72,15 @@ struct CalendarDate: Hashable, Comparable, Codable, Sendable {
     func days(until date: Self) -> Int { date.ordinal - ordinal }
 
     func plusDays(_ days: Int) -> Self {
-        let z = ordinal + days
+        let (rawZ, overflow) = ordinal.addingReportingOverflow(days)
+        let minOrdinal = Self.minDate.ordinal
+        let maxOrdinal = Self.maxDate.ordinal
+        let z: Int
+        if overflow {
+            z = days >= 0 ? maxOrdinal : minOrdinal
+        } else {
+            z = min(max(rawZ, minOrdinal), maxOrdinal)
+        }
         let era = (z >= 0 ? z : z - 146_096) / 146_097
         let doe = z - era * 146_097
         let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365

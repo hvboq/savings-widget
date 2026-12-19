@@ -158,7 +158,7 @@ private struct SingleContent: View {
                 Divider().gridCellUnsizedAxes(.horizontal)
                 GridRow {
                     metric("연 이율", Format.rate(item.interestRate))
-                    metric("예상 세후 이자", Format.won(status.expectedInterest))
+                    metric("예상 세후 이자", record.expectedInterestLabel)
                 }
             } else if item.isOpenEnded {
                 GridRow {
@@ -178,7 +178,7 @@ private struct SingleContent: View {
                 Divider().gridCellUnsizedAxes(.horizontal)
                 GridRow {
                     metric("연 이율", Format.rate(item.interestRate))
-                    metric("예상 세후 이자", item.finalAmount > 0 ? Format.won(status.expectedInterest) : "미설정")
+                    metric("예상 세후 이자", record.expectedInterestLabel)
                 }
             } else {
                 GridRow {
@@ -188,7 +188,7 @@ private struct SingleContent: View {
                 Divider().gridCellUnsizedAxes(.horizontal)
                 GridRow {
                     metric("연 이율", Format.rate(item.interestRate))
-                    metric("예상 세후 이자", Format.won(status.expectedInterest))
+                    metric("예상 세후 이자", record.expectedInterestLabel)
                 }
             }
         }
@@ -201,7 +201,7 @@ private struct SingleContent: View {
                 if item.type == .youth && item.monthlyBenefit > 0 {
                     detail("정부 기여", "월 \(Format.compactWon(item.monthlyBenefit))")
                 }
-                if !item.isOpenEnded && (item.type == .regular || item.type == .deposit || item.finalAmount > 0) {
+                if record.showsExpectedInterestDetail {
                     detail("예상 이자", Format.won(status.expectedInterest))
                 }
             }

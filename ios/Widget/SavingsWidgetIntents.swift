@@ -13,8 +13,8 @@ struct SavingsAppEntity: AppEntity {
 
     init(_ savings: Savings) {
         id = savings.id
-        let trimmed = savings.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        name = trimmed.isEmpty ? "내 적금" : trimmed
+        let sanitized = Savings.sanitizeDisplayText(savings.name)
+        name = sanitized.isEmpty ? "내 적금" : String(sanitized.prefix(WidgetSavingsRecord.maxDisplayNameLength))
         typeTitle = savings.type.shortTitle
     }
 }

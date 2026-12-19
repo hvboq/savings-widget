@@ -570,4 +570,32 @@ class SavingsWidgetContentTest {
         provideComposable { SavingsPortfolioWidgetContent(listOf(openHousing), today) }
         onNode(hasTextEqualTo("진행 중")).assertExists()
     }
+
+    @Test
+    fun securityGuards_validateConfigRequestBroadcastsAndWidgetIds() {
+        assertTrue(isValidWidgetConfigRequest(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_CONFIGURE, 7, "p", "p"))
+        assertTrue(!isValidWidgetConfigRequest(android.content.Intent.ACTION_VIEW, 7, "p", "p"))
+        assertTrue(!isValidWidgetConfigRequest(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_CONFIGURE, 0, "p", "p"))
+        assertTrue(!isValidWidgetConfigRequest(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_CONFIGURE, 7, "other", "p"))
+
+        assertTrue(isAllowedWidgetBroadcastAction(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE, includeSystemRefresh = false))
+        assertTrue(isAllowedWidgetBroadcastAction(android.content.Intent.ACTION_DATE_CHANGED, includeSystemRefresh = true))
+        assertTrue(!isAllowedWidgetBroadcastAction(android.content.Intent.ACTION_DATE_CHANGED, includeSystemRefresh = false))
+        assertTrue(!isAllowedWidgetBroadcastAction("androidx.glance.appwidget.action.DEBUG_UPDATE", includeSystemRefresh = true))
+
+        assertNull(sanitizeWidgetBroadcastSpec(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE, false, appWidgetIds = null))
+        assertNull(sanitizeWidgetBroadcastSpec(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_RESTORED, false, appWidgetIds = intArrayOf(1), oldAppWidgetIds = null))
+        assertNull(sanitizeWidgetBroadcastSpec(android.content.Intent.ACTION_LOCALE_CHANGED, false, hasAppWidgetIdsExtra = true, appWidgetIds = null))
+        assertEquals(
+            SanitizedWidgetBroadcast(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_OPTIONS_CHANGED, appWidgetId = 5, includeEmptyOptions = true),
+            sanitizeWidgetBroadcastSpec(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_OPTIONS_CHANGED, false, appWidgetId = 5),
+        )
+
+        assertTrue(filterOwnedAppWidgetIds(intArrayOf(0, -1, 2, 2, 3), intArrayOf(2, 4)).contentEquals(intArrayOf(2)))
+        assertTrue(filterDeletedAppWidgetIds(intArrayOf(0, 2, 5, 5, 6), combineOwnedAppWidgetIds(intArrayOf(2), intArrayOf(6))).contentEquals(intArrayOf(5)))
+
+        assertEquals("savingswidget://add", savingsDeepLinkString("bad\u202Eid"))
+        assertEquals("내 적금", widgetDisplayName("\u202E\u0000   "))
+        assertEquals(MAX_WIDGET_DISPLAY_NAME_LENGTH, widgetDisplayName("가".repeat(80)).length)
+    }
 }

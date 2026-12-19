@@ -9,13 +9,22 @@ enum SavingsDeepLink: Equatable, Sendable {
     static let maxSavingsIDLength = 128
 
     init?(url: URL) {
-        guard url.absoluteString.utf8.count <= Self.maxURILength else { return nil }
+        let raw = url.absoluteString
+        guard raw.utf8.count <= Self.maxURILength,
+              !raw.contains("?"), !raw.contains("#"),
+              !raw.unicodeScalars.contains(where: Savings.isDisallowedControlOrBidiScalar) else { return nil }
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              parts.scheme?.lowercased() == "savingswidget",
-              parts.user == nil, parts.password == nil, parts.port == nil,
-              parts.query == nil, parts.fragment == nil else { return nil }
+              let scheme = parts.scheme, scheme.lowercased() == "savingswidget",
+              parts.user == nil, parts.percentEncodedUser == nil,
+              parts.password == nil, parts.percentEncodedPassword == nil,
+              parts.port == nil,
+              parts.query == nil, parts.percentEncodedQuery == nil, parts.queryItems == nil,
+              parts.fragment == nil, parts.percentEncodedFragment == nil,
+              let host = parts.percentEncodedHost, !host.isEmpty else { return nil }
         let path = parts.percentEncodedPath
-        switch parts.host?.lowercased() {
+        let prefix = "\(scheme)://"
+        guard raw.hasPrefix(prefix), String(raw.dropFirst(prefix.count)) == host + path else { return nil }
+        switch host.lowercased() {
         case "add" where path.isEmpty:
             self = .add
         case "portfolio" where path.isEmpty:
@@ -23,12 +32,40 @@ enum SavingsDeepLink: Equatable, Sendable {
         case "savings" where path.hasPrefix("/"):
             let segment = path.dropFirst()
             guard !segment.isEmpty, !segment.contains("/"),
-                  let id = segment.removingPercentEncoding else { return nil }
-            guard !id.isEmpty, id.utf8.count <= Self.maxSavingsIDLength,
-                  !id.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else { return nil }
+                  let id = Self.decodePercentEncodedUTF8(segment),
+                  Savings.isValidID(id) else { return nil }
             self = .savings(id: id)
         default:
             return nil
+        }
+    }
+
+    private static func decodePercentEncodedUTF8(_ segment: Substring) -> String? {
+        let bytes = Array(segment.utf8)
+        var out: [UInt8] = []
+        out.reserveCapacity(bytes.count)
+        var i = 0
+        while i < bytes.count {
+            if bytes[i] == 0x25 { // '%'
+                guard i + 2 < bytes.count,
+                      let hi = hexValue(bytes[i + 1]),
+                      let lo = hexValue(bytes[i + 2]) else { return nil }
+                out.append((hi << 4) | lo)
+                i += 3
+            } else {
+                out.append(bytes[i])
+                i += 1
+            }
+        }
+        return String(bytes: out, encoding: .utf8)
+    }
+
+    private static func hexValue(_ byte: UInt8) -> UInt8? {
+        switch byte {
+        case 0x30...0x39: byte - 0x30
+        case 0x61...0x66: byte - 0x61 + 10
+        case 0x41...0x46: byte - 0x41 + 10
+        default: nil
         }
     }
 }
@@ -41,7 +78,10 @@ enum SavingsWidgetSupport {
     }
 
     static func resolveSavings(selectedID: String?, items: [Savings]) -> Savings? {
-        items.first { $0.id == selectedID } ?? items.first
+        if let selectedID, Savings.isValidID(selectedID), let matched = items.first(where: { $0.id == selectedID }) {
+            return matched
+        }
+        return items.first
     }
 
     static func nextMidnightRefreshDate(after date: Date, in calendar: Calendar = .current) -> Date {
@@ -54,7 +94,7 @@ enum SavingsWidgetSupport {
     }
 
     static func widgetURL(for savingsID: String?) -> URL {
-        guard let savingsID, !savingsID.isEmpty else { return URL(string: "savingswidget://add")! }
+        guard let savingsID, Savings.isValidID(savingsID) else { return URL(string: "savingswidget://add")! }
         return URL(string: "savingswidget://savings")!.appending(component: savingsID, directoryHint: .notDirectory)
     }
 
@@ -79,9 +119,19 @@ struct WidgetSavingsRecord: Identifiable, Sendable {
     let today: CalendarDate
     let status: SavingsStatus
     var id: String { savings.id }
+    static let maxDisplayNameLength = 60
+
     var name: String {
-        let trimmed = savings.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "내 적금" : trimmed
+        let sanitized = Savings.sanitizeDisplayText(savings.name)
+        return sanitized.isEmpty ? "내 적금" : String(sanitized.prefix(Self.maxDisplayNameLength))
+    }
+
+    var showsExpectedInterestDetail: Bool {
+        !savings.isOpenEnded && savings.finalAmount > 0
+    }
+
+    var expectedInterestLabel: String {
+        savings.finalAmount > 0 ? Format.won(status.expectedInterest) : "미설정"
     }
 
     var badgeText: String {

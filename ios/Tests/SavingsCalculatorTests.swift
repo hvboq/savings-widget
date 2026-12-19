@@ -12,14 +12,14 @@ final class SavingsCalculatorTests: XCTestCase {
         XCTAssertEqual(SavingsCalculator.estimateFinalAmount(1_199_999, 0.001, 1, taxRate: 0), 1_200_000)
         XCTAssertEqual(SavingsCalculator.estimateFinalAmount(1_199_998, 0.001, 1, taxRate: 0), 1_199_998)
         XCTAssertEqual(SavingsCalculator.estimateFinalAmount(1, .nan, 1), 1)
-        XCTAssertEqual(SavingsCalculator.estimateFinalAmount(1, .infinity, 1), .min)
+        XCTAssertEqual(SavingsCalculator.estimateFinalAmount(1, .infinity, 1), 1)
         let start = CalendarDate(2026, 1, 1)
         let maturity = CalendarDate(2027, 1, 1)
-        XCTAssertEqual(SavingsCalculator.estimateDepositFinalAmount(9_000_000_000_000, 999.999, startDate: start, maturityDate: CalendarDate(202026, 1, 1), taxRate: 0) &- 9_000_000_000_000, .max)
+        XCTAssertEqual(SavingsCalculator.estimateDepositFinalAmount(9_000_000_000_000, 999.999, startDate: start, maturityDate: CalendarDate(202026, 1, 1), taxRate: 0), .max)
         XCTAssertEqual(SavingsCalculator.estimateDepositFinalAmount(16_795_580, 0.001, startDate: start, maturityDate: maturity, taxRate: 0.095), 16_795_732)
         XCTAssertEqual(SavingsCalculator.estimateDepositFinalAmount(16_795_579, 0.001, startDate: start, maturityDate: maturity, taxRate: 0.095), 16_795_730)
         XCTAssertEqual(SavingsCalculator.estimateDepositFinalAmount(1, .nan, startDate: start, maturityDate: maturity), 1)
-        XCTAssertEqual(SavingsCalculator.estimateDepositFinalAmount(1, .infinity, startDate: start, maturityDate: maturity), .min)
+        XCTAssertEqual(SavingsCalculator.estimateDepositFinalAmount(1, .infinity, startDate: start, maturityDate: maturity), 1)
     }
 
     func testMonthEndKeepsOriginalDayAndExcludesMaturity() {
@@ -418,5 +418,55 @@ final class SavingsCalculatorTests: XCTestCase {
         XCTAssertEqual(SavingsJson.decodeOrNil("[]"), [])
         XCTAssertNil(SavingsJson.decodeOrNil("{damaged"))
         XCTAssertTrue(SavingsJson.decode("{damaged").isEmpty)
+    }
+
+    func testNullIDMatchesAndroidAndSecurityGuardsRejectBadPayloads() throws {
+        let encoded = SavingsJson.encode([savings])
+        let objects = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(encoded.utf8)) as? [[String: Any]])
+        var missingObj = try XCTUnwrap(objects.first)
+        missingObj.removeValue(forKey: "id")
+        let missingJSON = String(decoding: try JSONSerialization.data(withJSONObject: [missingObj], options: [.sortedKeys]), as: UTF8.self)
+        var nullObj = missingObj
+        nullObj["id"] = NSNull()
+        let nullJSON = String(decoding: try JSONSerialization.data(withJSONObject: [nullObj], options: [.sortedKeys]), as: UTF8.self)
+
+        let missingDecoded = try XCTUnwrap(SavingsJson.decodeOrNil(missingJSON)?.first)
+        let nullDecoded = try XCTUnwrap(SavingsJson.decodeOrNil(nullJSON)?.first)
+        XCTAssertEqual(nullDecoded.id, missingDecoded.id)
+        XCTAssertEqual(nullDecoded.id, "00000000-0000-4000-8000-000000000000")
+
+        let dupKey = #"[{"id":"a","id":"b","name":"중복","startDate":"2026-01-10","maturityDate":"2027-01-10","currentAmount":100,"currentAmountDate":"2026-01-10","monthlyAmount":100,"finalAmount":200,"interestRate":3.0}]"#
+        XCTAssertFalse(SavingsJson.validateJsonStructure(dupKey))
+        XCTAssertNil(SavingsJson.decodeOrNil(dupKey))
+
+        let deep = String(repeating: "[", count: SavingsJson.maxNestingDepth + 1) + String(repeating: "]", count: SavingsJson.maxNestingDepth + 1)
+        XCTAssertFalse(SavingsJson.validateJsonStructure(deep))
+        XCTAssertNil(SavingsJson.decodeOrNil(deep))
+
+        let negativeRate = encoded.replacingOccurrences(of: "4.5", with: "-1.0")
+        XCTAssertNil(SavingsJson.decodeOrNil(negativeRate))
+
+        var bidi = savings
+        bidi.name = "청년\u{202E}적금\u{0000}"
+        XCTAssertEqual(SavingsJson.decode(SavingsJson.encode([bidi])).first?.name, "청년적금")
+        XCTAssertFalse(Savings.isValidID("bad\u{202E}id"))
+        XCTAssertEqual(Savings.sanitizeDisplayText("  청년\u{2066}적금\u{2069}  "), "청년적금")
+
+        // 극단 날짜·비유한 이율·포화 산술 방어
+        XCTAssertEqual(SavingsCalculator.estimateFinalAmount(0, 4.0, 12), 0)
+        XCTAssertEqual(SavingsCalculator.estimateFinalAmount(0, 4.0, 12, monthlyBenefit: 30_000), 360_000)
+        XCTAssertEqual(SavingsCalculator.estimateFinalAmount(100_000, .nan, 12), 1_200_000)
+        XCTAssertEqual(SavingsCalculator.estimateFinalAmount(100_000, -3.0, 12), 1_200_000)
+        XCTAssertEqual(SavingsCalculator.estimateFinalAmount(100_000, 4.0, 12, taxRate: .nan), 1_200_000)
+        XCTAssertEqual(SavingsCalculator.estimateDepositFinalAmount(10_000_000, .infinity, startDate: CalendarDate(2026, 1, 1), maturityDate: CalendarDate(2027, 1, 1)), 10_000_000)
+        XCTAssertEqual(SavingsCalculator.openEndedDepositDates(CalendarDate(CalendarDate.maxYear, 12, 1)).count, 1)
+        XCTAssertEqual(CalendarDate(CalendarDate.maxYear, 12, 31).plusDays(10), CalendarDate.maxDate)
+        XCTAssertEqual(CalendarDate(CalendarDate.minYear, 1, 1).plusMonths(-1), CalendarDate.minDate)
+
+        var huge = savings
+        huge.currentAmount = .max - 10
+        huge.currentAmountDate = CalendarDate(2026, 1, 1)
+        huge.monthlyAmount = 1_000_000
+        XCTAssertEqual(SavingsCalculator.status(huge, CalendarDate(2026, 6, 10)).estimatedPrincipal, .max)
     }
 }

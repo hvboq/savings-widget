@@ -68,7 +68,7 @@ cd android
 ./gradlew testDebugUnitTest assembleDebug compileDebugAndroidTestKotlin lintDebug
 ```
 
-JVM 단위 테스트 94개를 실행하고 디버그 APK를 `app/build/outputs/apk/debug/`에 생성합니다. 계측 테스트(`WidgetSnapshotTest` 2개, `AppDeviceVerificationTest` 4개)는 위 명령에서 컴파일합니다. 위젯 스냅샷이 필요하면 에뮬레이터나 실기기에서 `./scripts/widget-snapshots.sh build/widget-snapshots`를 실행합니다. 단일·포트폴리오 10개 상태(소형·와이드·한 줄·만기·빈 상태)를 라이트·다크로 렌더링해 PNG 20개를 추출합니다.
+JVM 단위 테스트 98개를 실행하고 디버그 APK를 `app/build/outputs/apk/debug/`에 생성합니다. 계측 테스트(`WidgetSnapshotTest` 2개, `AppDeviceVerificationTest` 4개)는 위 명령에서 컴파일합니다. 위젯 스냅샷이 필요하면 에뮬레이터나 실기기에서 `./scripts/widget-snapshots.sh build/widget-snapshots`를 실행합니다. 단일·포트폴리오 10개 상태(소형·와이드·한 줄·만기·빈 상태)를 라이트·다크로 렌더링해 PNG 20개를 추출합니다.
 
 ### iOS
 
@@ -82,12 +82,12 @@ xcodebuild build -project SavingsWidget.xcodeproj -scheme SavingsWidget -destina
 xcodebuild test -project SavingsWidget.xcodeproj -scheme SavingsWidget -destination "$destination" CODE_SIGNING_ALLOWED=NO
 ```
 
-`SavingsWidget` 스킴은 앱과 위젯 확장을 빌드하고 `SavingsWidgetTests`의 XCTest 88개를 실행합니다.
+`SavingsWidget` 스킴은 앱과 위젯 확장을 빌드하고 `SavingsWidgetTests`의 XCTest 91개를 실행합니다.
 
 ## CI
 
 - **Android** — `main` push 및 PR에서 `android/**`, `shared/**`, Android 워크플로우 파일 변경 시 실행하며 수동 실행도 지원합니다. 단위 테스트 리포트·디버그 APK·린트 리포트를 업로드한 뒤 API 35 에뮬레이터에서 위젯 스냅샷을 생성하고 앱의 저장소·딥링크·화면 렌더링 계측 테스트를 실행합니다. [Android 워크플로우](.github/workflows/android.yml)
-- **iOS** — push 및 PR에서 `ios/**`, `shared/**`, iOS 워크플로우 파일 변경 시 실행합니다. macOS 러너의 Homebrew XcodeGen으로 프로젝트를 생성하고, 사용 가능한 최신 iOS 런타임부터 iPhone을 찾아 UDID로 서명 없이 빌드·테스트합니다. [iOS 워크플로우](.github/workflows/ios.yml)
+- **iOS** — push 및 PR에서 `ios/**`, `shared/**`, iOS 워크플로우 파일 변경 시 실행합니다. `ios/scripts/install-ci-xcodegen.sh`로 SHA-256 검증된 XcodeGen 2.49.0을 설치해 프로젝트를 생성하고, 사용 가능한 최신 iOS 런타임부터 iPhone을 찾아 UDID로 서명 없이 빌드·테스트합니다. [iOS 워크플로우](.github/workflows/ios.yml)
 - **Fastlane 테스트·빌드·릴리스** — `v*` 태그 push 또는 수동(`workflow_dispatch`) 실행 시 각 플랫폼의 단위 테스트(Android JVM / iOS XCTest)를 실행한 뒤 Fastlane으로 Android(`android/build/fastlane/`)와 iOS(`ios/build/fastlane/`) 산출물을 빌드하고, 테스트 리포트와 빌드 아티팩트를 업로드합니다. 서명 시크릿이 없으면 미서명 산출물로 폴백하며, `v*` 태그 push 시 GitHub Release를 자동 생성·갱신합니다. [릴리스 워크플로우](.github/workflows/release.yml)
 
 ### Fastlane 로컬 실행

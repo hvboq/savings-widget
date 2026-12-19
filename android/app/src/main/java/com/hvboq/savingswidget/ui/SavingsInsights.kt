@@ -6,6 +6,7 @@ import com.hvboq.savingswidget.model.Savings
 import com.hvboq.savingswidget.model.SavingsCalculator
 import com.hvboq.savingswidget.model.SavingsStatus
 import com.hvboq.savingswidget.model.SavingsType
+import com.hvboq.savingswidget.model.sanitizeDisplayText
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -22,9 +23,9 @@ internal data class SavingsMilestone(
     val reached: Boolean,
 )
 
-/** 삭제 확인 다이얼로그에 표시할 적금 이름 (공백·빈 문자열은 '적금'으로 폴백). */
+/** 삭제 확인 다이얼로그에 표시할 적금 이름 (제어·Bidi 문자 제거, 공백·빈 문자열은 '적금'으로 폴백). */
 internal fun deletionDisplayName(name: String?): String =
-    name?.trim().orEmpty().ifEmpty { "적금" }
+    sanitizeDisplayText(name.orEmpty()).ifEmpty { "적금" }
 
 /** 기준일(`fromDate`) 초과 ~ 대상일(`toDate`) 이하 납입분을 오버플로 없이 더해 원금을 재계산한다. */
 internal fun safeRebasedPrincipal(

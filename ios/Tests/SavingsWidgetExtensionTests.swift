@@ -317,4 +317,31 @@ final class SavingsWidgetExtensionTests: XCTestCase {
         let mixed = WidgetPortfolioSnapshot(items: [openHousing, first], today: today)
         XCTAssertEqual(mixed.nextMaturity, first.maturityDate)
     }
+
+    func testExpectedInterestParityAndDisplayNameSanitization() throws {
+        var unsetRegular = first
+        unsetRegular.finalAmount = 0
+        let unsetRecord = WidgetSavingsRecord(unsetRegular, today: today)
+        XCTAssertFalse(unsetRecord.showsExpectedInterestDetail)
+        XCTAssertEqual(unsetRecord.expectedInterestLabel, "미설정")
+
+        let setRecord = WidgetSavingsRecord(first, today: today)
+        XCTAssertTrue(setRecord.showsExpectedInterestDetail)
+        XCTAssertEqual(setRecord.expectedInterestLabel, Format.won(setRecord.status.expectedInterest))
+
+        var openHousing = first
+        openHousing.type = .housing
+        openHousing.hasMaturity = false
+        let openRecord = WidgetSavingsRecord(openHousing, today: today)
+        XCTAssertFalse(openRecord.showsExpectedInterestDetail)
+
+        var dirty = first
+        dirty.name = String(repeating: "가", count: 80) + "\u{202E}"
+        XCTAssertEqual(WidgetSavingsRecord(dirty, today: today).name.count, WidgetSavingsRecord.maxDisplayNameLength)
+        XCTAssertFalse(WidgetSavingsRecord(dirty, today: today).name.contains("\u{202E}"))
+
+        XCTAssertEqual(SavingsWidgetSupport.widgetURL(for: "bad\u{202E}id").absoluteString, "savingswidget://add")
+        XCTAssertNil(SavingsDeepLink(url: try XCTUnwrap(URL(string: "savingswidget://savings/id%E2%80%AE1"))))
+        XCTAssertNil(SavingsDeepLink(url: try XCTUnwrap(URL(string: "savingswidget://add?"))))
+    }
 }

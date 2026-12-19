@@ -5,6 +5,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 OUT="${1:-build/widget-snapshots}"
+if [[ -z "$OUT" || "$OUT" == /* || "$OUT" == -* || ! "$OUT" =~ ^[A-Za-z0-9._/-]+$ || "/$OUT/" == *"/../"* || "$OUT" == "." || "$OUT" == ".." ]]; then
+  echo "출력 경로는 android/ 내부의 안전한 상대 경로여야 합니다." >&2
+  exit 1
+fi
 PKG=com.hvboq.savingswidget
 LOG="$(mktemp)"
 trap 'rm -f "$LOG"' EXIT
@@ -23,6 +27,10 @@ fi
 
 ADB_ARGS=()
 if [[ -n "${ANDROID_SERIAL:-}" ]]; then
+  if [[ "$ANDROID_SERIAL" == -* || ! "$ANDROID_SERIAL" =~ ^[A-Za-z0-9._:@-]+$ ]]; then
+    echo "유효하지 않은 ANDROID_SERIAL 형식입니다." >&2
+    exit 1
+  fi
   ADB_ARGS=(-s "$ANDROID_SERIAL")
 else
   DEVICE_COUNT=0
@@ -56,13 +64,29 @@ fi
 # am instrument는 테스트가 실패해도 0을 돌려줄 수 있어 출력으로 판정한다.
 grep -q "^OK (" "$LOG"
 
-mkdir -p "$OUT"
-rm -f "$OUT"/*.png
+# 출력 경로 및 상위 경로의 심볼릭 링크를 거부해 경로 탈출을 차단한다.
+check_path=""
+IFS='/' read -r -a out_parts <<< "$OUT"
+for part in "${out_parts[@]}"; do
+  [[ -n "$part" ]] || continue
+  check_path="${check_path:+$check_path/}$part"
+  if [[ -L "$check_path" ]]; then
+    echo "심볼릭 링크 출력 경로는 허용되지 않습니다: $check_path" >&2
+    exit 1
+  fi
+done
+
+mkdir -p -- "$OUT"
+rm -f -- "$OUT"/*.png
 while IFS= read -r f; do
   [[ -n "$f" ]] || continue
-  if [[ "$f" == */* || "$f" == .* || "$f" != *.png ]]; then
-    echo "건너뛴 비정상 스냅샷 파일명: $f" >&2
+  if [[ ! "$f" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.png$ ]]; then
+    echo "예상 형식과 다른 스냅샷 파일명을 건너뜁니다." >&2
     continue
+  fi
+  if [[ -L "$OUT/$f" ]]; then
+    echo "심볼릭 링크 대상 파일은 허용되지 않습니다." >&2
+    exit 1
   fi
   "$ADB" "${ADB_ARGS[@]}" exec-out run-as "$PKG" cat "files/snapshots/$f" > "$OUT/$f"
 done < <("$ADB" "${ADB_ARGS[@]}" shell run-as "$PKG" ls files/snapshots | tr -d '\r')
