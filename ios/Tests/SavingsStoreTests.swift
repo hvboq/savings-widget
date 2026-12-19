@@ -35,6 +35,40 @@ final class SavingsStoreTests: XCTestCase {
         XCTAssertEqual(SavingsJson.decode(defaults.string(forKey: "savings_json")), [edited, second])
     }
 
+    @MainActor func testLegacyMissingIDsStayStableAndFirstMutationTargetsTheRightItem() throws {
+        let encoded = SavingsJson.encode([item])
+        let objects = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(encoded.utf8)) as? [[String: Any]])
+        var legacyObject = try XCTUnwrap(objects.first)
+        legacyObject.removeValue(forKey: "id")
+        let legacy = String(decoding: try JSONSerialization.data(withJSONObject: legacyObject, options: [.sortedKeys]), as: UTF8.self)
+        let candidate = try XCTUnwrap(SavingsJson.decode("[\(legacy)]").first?.id)
+        XCTAssertNotNil(UUID(uuidString: candidate))
+        var explicitItem = item
+        explicitItem.id = candidate
+        let explicit = String(SavingsJson.encode([explicitItem]).dropFirst().dropLast())
+        let raw = "[\(legacy),\(explicit),\(legacy)]"
+        defaults.set(raw, forKey: "savings_json")
+        let store = SavingsStore(defaults: defaults)
+        let items = store.items
+        XCTAssertEqual(items.count, 3)
+        XCTAssertEqual(items, SavingsStore.loadAll(defaults: defaults))
+        XCTAssertEqual(items[1].id, candidate)
+        XCTAssertEqual(Set(items.map(\.id)).count, 3)
+        XCTAssertNotEqual(items[0].id, candidate)
+
+        var edited = items[0]
+        edited.name = "수정"
+        store.upsert(edited)
+        XCTAssertEqual(store.getAll(), [edited, items[1], items[2]])
+        let saved = try XCTUnwrap(defaults.string(forKey: "savings_json"))
+        let savedObjects = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(saved.utf8)) as? [[String: Any]])
+        XCTAssertEqual(savedObjects[0].count, 9)
+
+        defaults.set(raw, forKey: "savings_json")
+        store.delete(id: items[0].id)
+        XCTAssertEqual(store.getAll(), Array(items.dropFirst()))
+    }
+
     @MainActor func testDeletionAndReadBeforeWrite() {
         let first = SavingsStore(defaults: defaults)
         let other = SavingsStore(defaults: defaults)
@@ -55,8 +89,12 @@ final class SavingsStoreTests: XCTestCase {
         let store = SavingsStore(defaults: defaults)
         XCTAssertTrue(store.items.isEmpty)
         XCTAssertTrue(store.getAll().isEmpty)
+        // 읽을 수 없는 데이터는 삭제 요청으로 지우지 않고, 저장 시 백업한 뒤 새 목록을 쓴다.
+        store.delete(id: item.id)
+        XCTAssertEqual(defaults.string(forKey: "savings_json"), "{damaged")
         store.upsert(item)
         XCTAssertEqual(store.getAll(), [item])
+        XCTAssertEqual(defaults.string(forKey: SavingsStore.backupKey), "{damaged")
     }
 
     @MainActor func testUnencodableUpdatePreservesPreviousSavings() {

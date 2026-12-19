@@ -22,6 +22,20 @@ final class SavingsAppFeaturesTests: XCTestCase {
         )
     }
 
+    @MainActor func testYouthInterestMatchesEditListAndPortfolioWidget() {
+        let day = CalendarDate(2026, 12, 4)
+        var youth = makeSavings(id: "youth-interest", current: 11_000_000, currentDate: day, final: 12_660_000)
+        youth.type = .youth
+        youth.monthlyBenefit = 30_000
+        let record = SavingsSnapshot(youth, today: day)
+        let status = record.status
+        XCTAssertEqual(status.principalAtMaturity, 12_000_000)
+        XCTAssertEqual(status.totalBenefit, 360_000)
+        XCTAssertEqual(status.expectedInterest, 300_000)
+        XCTAssertEqual(PortfolioSummary([record], today: day).interest, Decimal(status.expectedInterest))
+        XCTAssertEqual(WidgetPortfolioSnapshot(items: [youth], today: day).totalExpectedInterest, status.expectedInterest)
+    }
+
     @MainActor func testInitialRateTextPreservesThreeDecimalsAndHandlesBoundaries() {
         XCTAssertEqual(SavingsEditView.initialRateText(for: 0), "")
         XCTAssertEqual(SavingsEditView.initialRateText(for: -0.0), "")
@@ -303,15 +317,18 @@ final class SavingsAppFeaturesTests: XCTestCase {
         XCTAssertEqual(SavingsEditView.safeRebasedPrincipal(for: item, from: start, to: CalendarDate(2026, 2, 28)), 200_000)
         let overflowItem = makeSavings(id: "ovf", start: start, maturity: maturity, current: Int64.max - 100, currentDate: start, monthly: 200)
         XCTAssertNil(SavingsEditView.safeRebasedPrincipal(for: overflowItem, from: start, to: CalendarDate(2026, 2, 28)))
-        XCTAssertEqual(SavingsEditView.safePrincipalAtMaturity(estimatedPrincipal: Int64.max - 10, remainingCount: 5, monthlyAmount: 1_000), Int64.max)
+        XCTAssertEqual(SavingsCalculator.projectedPrincipalAtMaturity(estimatedPrincipal: Int64.max - 10, remainingCount: 5, monthlyAmount: 1_000), Int64.max)
     }
 
     @MainActor func testEditSafeInterestOverflowAndStrictRateValidation() {
-        XCTAssertEqual(SavingsEditView.safeExpectedInterest(finalAmount: 1, projectedPrincipal: Int64.min), Int64.max)
-        XCTAssertEqual(SavingsEditView.safeExpectedInterest(finalAmount: Int64.max, projectedPrincipal: Int64.min), Int64.max)
-        XCTAssertEqual(SavingsEditView.safeExpectedInterest(finalAmount: 100, projectedPrincipal: 100), 0)
-        XCTAssertEqual(SavingsEditView.safeExpectedInterest(finalAmount: 50, projectedPrincipal: 100), 0)
-        XCTAssertEqual(SavingsEditView.safeExpectedInterest(finalAmount: 12_300_000, projectedPrincipal: 12_000_000), 300_000)
+        XCTAssertEqual(SavingsCalculator.expectedInterest(finalAmount: 1, projectedPrincipal: Int64.min), Int64.max)
+        XCTAssertEqual(SavingsCalculator.expectedInterest(finalAmount: Int64.max, projectedPrincipal: Int64.min), Int64.max)
+        XCTAssertEqual(SavingsCalculator.expectedInterest(finalAmount: 100, projectedPrincipal: 100), 0)
+        XCTAssertEqual(SavingsCalculator.expectedInterest(finalAmount: 50, projectedPrincipal: 100), 0)
+        XCTAssertEqual(SavingsCalculator.expectedInterest(finalAmount: 12_300_000, projectedPrincipal: 12_000_000), 300_000)
+        XCTAssertEqual(SavingsCalculator.expectedInterest(finalAmount: 12_660_000, projectedPrincipal: 12_000_000, totalBenefit: 360_000), 300_000)
+        XCTAssertEqual(SavingsCalculator.expectedInterest(finalAmount: 12_360_000, projectedPrincipal: 12_000_000, totalBenefit: 360_000), 0)
+        XCTAssertEqual(SavingsCalculator.expectedInterest(finalAmount: 12_300_000, projectedPrincipal: 12_000_000, totalBenefit: 360_000), 0)
 
         XCTAssertTrue(SavingsEditView.isValidRateInput("4.5"))
         XCTAssertFalse(SavingsEditView.isValidRateInput("4.5\n"))

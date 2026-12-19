@@ -37,6 +37,7 @@ import com.hvboq.savingswidget.model.Savings
 import com.hvboq.savingswidget.model.SavingsStatus
 import com.hvboq.savingswidget.model.SavingsType
 import com.hvboq.savingswidget.widget.progressFooterDetail
+import com.hvboq.savingswidget.widget.remainingPeriodLabel
 import com.hvboq.savingswidget.widget.widgetAmountLabel
 import com.hvboq.savingswidget.widget.widgetBadgeText
 import java.time.LocalDate
@@ -144,7 +145,7 @@ private fun PreviewRow(draft: Savings, status: SavingsStatus, today: LocalDate) 
             )
         }
         val (topText, bottomText) = when {
-            isDeposit -> (if (status.daysToMaturity < 0L) "만기 완료" else Format.remainingPeriod(today, draft.maturityDate)) to Format.dDay(status.daysToMaturity)
+            isDeposit -> remainingPeriodLabel(draft, status, today) to Format.dDay(status.daysToMaturity)
             draft.isOpenEnded -> (if (draft.finalAmount > 0L) Format.percent(status.progress) else "${status.paidCount}회차") to "청약"
             else -> Format.percent(status.progress) to Format.dDay(status.daysToMaturity)
         }
@@ -258,7 +259,7 @@ private fun PreviewDetails(
                 PreviewLine("만기 금액", Format.won(maturityAmount))
                 PreviewLine(
                     "남은 기간",
-                    if (status.isMatured) "만기 완료" else Format.remainingPeriod(today, draft.maturityDate),
+                    remainingPeriodLabel(draft, status, today),
                 )
                 PreviewLine("연 이율", Format.rate(draft.interestRate))
                 PreviewLine("만기일", Format.fullDate(draft.maturityDate))
@@ -280,7 +281,7 @@ private fun PreviewDetails(
                 PreviewLine("목표 금액", if (draft.finalAmount > 0L) Format.won(draft.finalAmount) else "미설정")
                 PreviewLine(
                     "남은 기간",
-                    if (status.isMatured) "만기 완료" else Format.remainingPeriod(today, draft.maturityDate),
+                    remainingPeriodLabel(draft, status, today),
                 )
                 PreviewLine("연 이율", Format.rate(draft.interestRate))
                 PreviewLine("만기일", Format.fullDate(draft.maturityDate))
@@ -289,7 +290,7 @@ private fun PreviewDetails(
                 }
             }
             else -> {
-                PreviewLine("만기 금액", Format.won(draft.finalAmount))
+                PreviewLine("만기 금액", if (draft.finalAmount > 0L) Format.won(draft.finalAmount) else "미설정")
                 PreviewLine("월 납입", Format.compactWon(draft.monthlyAmount))
                 PreviewLine("연 이율", Format.rate(draft.interestRate))
                 when {

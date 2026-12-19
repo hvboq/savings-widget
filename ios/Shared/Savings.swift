@@ -140,9 +140,10 @@ extension Savings {
         guard interestRate.isFinite else {
             throw DecodingError.dataCorruptedError(forKey: .interestRate, in: values, debugDescription: "Non-finite interestRate")
         }
-        type = try values.decodeIfPresent(SavingsType.self, forKey: .type) ?? .regular
-        freeDepositMode = try values.decodeIfPresent(FreeDepositMode.self, forKey: .freeDepositMode) ?? .direct
-        taxType = try values.decodeIfPresent(TaxType.self, forKey: .taxType) ?? .standard
+        // 알 수 없는 유형·과세안 값(상위 버전 데이터)은 Android coerceInputValues와 같이 기본값으로 읽는다.
+        type = (try? values.decodeIfPresent(SavingsType.self, forKey: .type)) ?? .regular
+        freeDepositMode = (try? values.decodeIfPresent(FreeDepositMode.self, forKey: .freeDepositMode)) ?? .direct
+        taxType = (try? values.decodeIfPresent(TaxType.self, forKey: .taxType)) ?? .standard
         hasMaturity = try values.decodeIfPresent(Bool.self, forKey: .hasMaturity) ?? true
         monthlyBenefit = try values.decodeIfPresent(Int64.self, forKey: .monthlyBenefit) ?? 0
     }
@@ -167,6 +168,16 @@ extension Savings {
 }
 
 enum SavingsJson {
+    private struct DecodedSavings: Decodable {
+        let item: Savings
+        let hasID: Bool
+
+        init(from decoder: Decoder) throws {
+            hasID = try decoder.container(keyedBy: Savings.CodingKeys.self).contains(.id)
+            item = try Savings(from: decoder)
+        }
+    }
+
     static func encode(_ items: [Savings]) -> String {
         guard items.allSatisfy({ $0.interestRate.isFinite && Savings.isValidID($0.id) }),
               Set(items.map(\.id)).count == items.count,
@@ -174,11 +185,26 @@ enum SavingsJson {
         return String(decoding: data, as: UTF8.self)
     }
 
-    static func decode(_ raw: String?) -> [Savings] {
-        guard let raw,
-              let items = try? JSONDecoder().decode([Savings].self, from: Data(raw.utf8)),
-              items.allSatisfy({ $0.interestRate.isFinite && Savings.isValidID($0.id) }),
-              Set(items.map(\.id)).count == items.count else { return [] }
-        return items
+    static func decode(_ raw: String?) -> [Savings] { decodeOrNil(raw) ?? [] }
+
+    /// 저장값이 없거나 비어 있으면 빈 배열, 읽을 수 없으면 nil을 돌려준다.
+    static func decodeOrNil(_ raw: String?) -> [Savings]? {
+        guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        guard let decoded = try? JSONDecoder().decode([DecodedSavings].self, from: Data(raw.utf8)) else { return nil }
+        let explicit = decoded.filter(\.hasID).map(\.item.id)
+        var usedIDs = Set(explicit)
+        guard usedIDs.count == explicit.count else { return nil }
+        // 첫 저장에서 ID가 기록되기 전까지 같은 순서의 읽기마다 동일한 ID를 사용한다.
+        return decoded.enumerated().map { index, entry in
+            var item = entry.item
+            if !entry.hasID {
+                var candidate = UInt64(index)
+                repeat {
+                    item.id = String(format: "00000000-0000-4000-8000-%012llx", candidate)
+                    candidate += 1
+                } while !usedIDs.insert(item.id).inserted
+            }
+            return item
+        }
     }
 }

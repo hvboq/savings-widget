@@ -12,7 +12,6 @@ import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 private val MAX_INPUT_DECIMAL = BigDecimal.valueOf(MAX_INPUT_AMOUNT)
-private val MIN_LONG_DECIMAL = BigDecimal.valueOf(Long.MIN_VALUE)
 private val MAX_LONG_DECIMAL = BigDecimal.valueOf(Long.MAX_VALUE)
 private val HUNDRED_DECIMAL = BigDecimal.valueOf(100L)
 
@@ -53,29 +52,6 @@ internal fun safeScheduledPrincipal(paidCount: Int, monthlyAmount: Long): Long? 
     val exact = BigDecimal.valueOf(monthlyAmount).multiply(BigDecimal.valueOf(paidCount.toLong()))
     if (exact > MAX_INPUT_DECIMAL) return null
     return exact.toLong()
-}
-
-/** 오버플로 없이 만기 시점 예상 원금을 계산하고 Long 범위로 포화한다. */
-internal fun projectedPrincipalAtMaturity(
-    estimatedPrincipal: Long,
-    remainingCount: Int,
-    monthlyAmount: Long,
-): Long {
-    val base = BigDecimal.valueOf(estimatedPrincipal)
-    val remaining = BigDecimal.valueOf(remainingCount.coerceAtLeast(0).toLong())
-    val monthly = BigDecimal.valueOf(monthlyAmount.coerceAtLeast(0L))
-    return base.add(remaining.multiply(monthly))
-        .coerceIn(MIN_LONG_DECIMAL, MAX_LONG_DECIMAL)
-        .toLong()
-}
-
-/** 오버플로 없이 만기 시점 예상 세후 이자를 계산하고 0..Long.MAX_VALUE 범위로 포화한다. */
-internal fun safeExpectedInterest(finalAmount: Long, projectedPrincipal: Long): Long {
-    if (finalAmount <= projectedPrincipal) return 0L
-    return BigDecimal.valueOf(finalAmount)
-        .subtract(BigDecimal.valueOf(projectedPrincipal))
-        .min(MAX_LONG_DECIMAL)
-        .toLong()
 }
 
 /** 단리·세후 예상 만기 금액 제안을 오버플로 없이 계산한다. 입력 한도(1..MAX_INPUT_AMOUNT) 밖이면 null. */

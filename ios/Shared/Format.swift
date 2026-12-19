@@ -29,7 +29,7 @@ enum Format {
         guard number.isFinite else { return "" }
         // Match BigDecimal.valueOf: use the printed decimal, including for ties like 1.005.
         let raw = String(number)
-        if abs(number) < 0.005 { return "0" }
+        if abs(number) < 0.0005 { return "0" }
         if abs(number) >= 1e18 {
             let parts = raw.lowercased().split(separator: "e")
             if parts.count == 2, let exponent = Int(parts[1]) {
@@ -40,7 +40,7 @@ enum Format {
         }
         guard var decimal = Decimal(string: raw, locale: us) else { return raw }
         var rounded = Decimal()
-        NSDecimalRound(&rounded, &decimal, 2, .plain)
+        NSDecimalRound(&rounded, &decimal, 3, .plain)
         return NSDecimalNumber(decimal: rounded).stringValue
     }
 

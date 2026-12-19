@@ -128,15 +128,19 @@ internal fun widgetAmountLabel(savings: Savings, status: SavingsStatus): String 
     else -> "현재 금액"
 }
 
+/** 만기일 당일은 "오늘 만기", 지난 뒤에는 "만기 완료"로 표시하는 남은 기간 문구. */
+internal fun remainingPeriodLabel(savings: Savings, status: SavingsStatus, today: LocalDate): String =
+    if (status.daysToMaturity < 0L) "만기 완료" else Format.remainingPeriod(today, savings.maturityDate)
+
 internal fun progressFooterDetail(savings: Savings, status: SavingsStatus, today: LocalDate): String = when {
-    savings.type == SavingsType.FIXED_DEPOSIT -> when {
-        status.isMatured -> "만기 완료"
-        status.daysToMaturity == 0L -> "오늘 만기"
-        else -> "${Format.remainingPeriod(today, savings.maturityDate)} 남음"
-    }
     savings.isOpenEnded -> "${status.paidCount}회 납입"
-    savings.type == SavingsType.FREE_INSTALLMENT && savings.freeDepositMode == FreeDepositMode.DIRECT ->
-        if (status.isMatured) "만기 완료" else "${Format.remainingPeriod(today, savings.maturityDate)} 남음"
+    savings.type == SavingsType.FIXED_DEPOSIT ||
+        (savings.type == SavingsType.FREE_INSTALLMENT && savings.freeDepositMode == FreeDepositMode.DIRECT) ->
+        if (status.daysToMaturity > 0L) {
+            "${Format.remainingPeriod(today, savings.maturityDate)} 남음"
+        } else {
+            remainingPeriodLabel(savings, status, today)
+        }
     else -> "${status.paidCount}/${status.totalCount}회"
 }
 
@@ -311,7 +315,7 @@ private fun WideContent(
                     InfoRow("만기 금액", Format.won(maturityAmount), fontScale)
                     InfoRow(
                         "남은 기간",
-                        if (status.isMatured) "만기 완료" else Format.remainingPeriod(today, savings.maturityDate),
+                        remainingPeriodLabel(savings, status, today),
                         fontScale,
                     )
                     InfoRow("연 이율", Format.rate(savings.interestRate), fontScale)
@@ -335,7 +339,7 @@ private fun WideContent(
                     InfoRow("목표 금액", if (savings.finalAmount > 0L) Format.won(savings.finalAmount) else "미설정", fontScale)
                     InfoRow(
                         "남은 기간",
-                        if (status.isMatured) "만기 완료" else Format.remainingPeriod(today, savings.maturityDate),
+                        remainingPeriodLabel(savings, status, today),
                         fontScale,
                     )
                     InfoRow("연 이율", Format.rate(savings.interestRate), fontScale)
@@ -345,7 +349,7 @@ private fun WideContent(
                     }
                 }
                 else -> {
-                    InfoRow("만기 금액", Format.won(savings.finalAmount), fontScale)
+                    InfoRow("만기 금액", if (savings.finalAmount > 0L) Format.won(savings.finalAmount) else "미설정", fontScale)
                     InfoRow("월 납입", Format.compactWon(savings.monthlyAmount), fontScale)
                     InfoRow("연 이율", Format.rate(savings.interestRate), fontScale)
                     val next = status.nextDepositDate
@@ -357,7 +361,7 @@ private fun WideContent(
                     if (size.height >= 156.dp) {
                         if (savings.type == SavingsType.YOUTH_POLICY && savings.monthlyBenefit > 0L) {
                             InfoRow("정부 기여", "월 ${Format.compactWon(savings.monthlyBenefit)}", fontScale)
-                        } else {
+                        } else if (savings.finalAmount > 0L) {
                             InfoRow("예상 이자", Format.won(status.expectedInterest), fontScale)
                         }
                     }
@@ -407,11 +411,7 @@ private fun RowContent(
             ) {
                 val (topText, bottomText, topSize) = when {
                     savings.type == SavingsType.FIXED_DEPOSIT -> {
-                        val period = if (status.daysToMaturity < 0L) {
-                            "만기 완료"
-                        } else {
-                            Format.remainingPeriod(today, savings.maturityDate)
-                        }
+                        val period = remainingPeriodLabel(savings, status, today)
                         Triple(
                             period,
                             Format.dDay(status.daysToMaturity),

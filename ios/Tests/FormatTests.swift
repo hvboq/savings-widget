@@ -32,12 +32,14 @@ final class FormatTests: XCTestCase {
     func testDecimalRateRoundsHalfUpInBothDirections() {
         XCTAssertEqual(Format.rate(4.5), "4.5%")
         XCTAssertEqual(Format.rate(4), "4%")
-        XCTAssertEqual(Format.rate(3.255), "3.26%")
+        XCTAssertEqual(Format.rate(3.255), "3.255%")
+        XCTAssertEqual(Format.rate(3.2555), "3.256%")
         XCTAssertEqual(Format.rate(0), "0%")
-        XCTAssertEqual(Format.rateNumber(1.005), "1.01")
-        XCTAssertEqual(Format.rateNumber(-3.255), "-3.26")
-        XCTAssertEqual(Format.rateNumber(-0.004), "0")
-        XCTAssertEqual(Format.rateNumber(99.995), "100")
+        XCTAssertEqual(Format.rateNumber(1.005), "1.005")
+        XCTAssertEqual(Format.rateNumber(-3.2555), "-3.256")
+        XCTAssertEqual(Format.rateNumber(-0.004), "-0.004")
+        XCTAssertEqual(Format.rateNumber(-0.0004), "0")
+        XCTAssertEqual(Format.rateNumber(99.9995), "100")
         XCTAssertEqual(Format.rateNumber(1.25e32), "125" + String(repeating: "0", count: 30))
     }
 

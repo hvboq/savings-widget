@@ -162,6 +162,18 @@ class SavingsWidgetContentTest {
     }
 
     @Test
+    fun widgetConfig_waitsForSavedSelectionBeforeShowingItems() {
+        val items = listOf(savings, secondSavings)
+        assertNull(widgetConfigItems(items, initialSelectionLoaded = false))
+        assertNull(widgetConfigItems(emptyList(), initialSelectionLoaded = false))
+        val loadedItems = widgetConfigItems(items, initialSelectionLoaded = true)!!
+        assertEquals(secondSavings, resolveWidgetSavings("home", loadedItems))
+        assertEquals(savings, resolveWidgetSavings("deleted", loadedItems))
+        assertEquals(emptyList<Savings>(), widgetConfigItems(emptyList(), initialSelectionLoaded = true))
+        assertNull(widgetConfigItems(null, initialSelectionLoaded = true))
+    }
+
+    @Test
     fun delayUntilNextMidnight_targetsOneMinuteAfterNextLocalDay() {
         val seoul = ZoneId.of("Asia/Seoul")
         val now = ZonedDateTime.of(2026, 12, 4, 23, 59, 0, 0, seoul)
@@ -445,7 +457,7 @@ class SavingsWidgetContentTest {
     }
 
     @Test
-    fun fixedDeposit_matured_showsCompletedAndFinalAmount() = runGlanceAppWidgetUnitTest {
+    fun fixedDeposit_matured_showsCompletedAndFinalAmount() {
         val deposit = Savings(
             id = "dep-matured",
             name = "정기예금 만기",
@@ -458,11 +470,26 @@ class SavingsWidgetContentTest {
             interestRate = 3.5,
             type = SavingsType.FIXED_DEPOSIT,
         )
-        setAppWidgetSize(DpSize(160.dp, 160.dp))
-        provideComposable { SavingsWidgetContent(deposit, LocalDate.of(2027, 1, 10)) }
-        onNode(hasTextEqualTo("만기 금액")).assertExists()
-        onNode(hasTextEqualTo("10,296,100원")).assertExists()
-        onNode(hasTextEqualTo("만기 완료")).assertExists()
+        // 만기일 당일은 "오늘 만기", 다음 날부터 "만기 완료"
+        runGlanceAppWidgetUnitTest {
+            setAppWidgetSize(DpSize(160.dp, 160.dp))
+            provideComposable { SavingsWidgetContent(deposit, LocalDate.of(2027, 1, 10)) }
+            onNode(hasTextEqualTo("만기 금액")).assertExists()
+            onNode(hasTextEqualTo("10,296,100원")).assertExists()
+            onNode(hasTextEqualTo("오늘 만기")).assertExists()
+        }
+        runGlanceAppWidgetUnitTest {
+            setAppWidgetSize(DpSize(160.dp, 160.dp))
+            provideComposable { SavingsWidgetContent(deposit, LocalDate.of(2027, 1, 11)) }
+            onNode(hasTextEqualTo("10,296,100원")).assertExists()
+            onNode(hasTextEqualTo("만기 완료")).assertExists()
+        }
+        runGlanceAppWidgetUnitTest {
+            setAppWidgetSize(DpSize(220.dp, 60.dp))
+            provideComposable { SavingsWidgetContent(deposit, LocalDate.of(2027, 1, 11)) }
+            onNode(hasTextEqualTo("만기 완료")).assertExists()
+            onNode(hasTextEqualTo("만기")).assertExists()
+        }
     }
 
     @Test
@@ -504,6 +531,15 @@ class SavingsWidgetContentTest {
             provideComposable { SavingsWidgetContent(housing, checkDate) }
             onNode(hasTextEqualTo("4회차")).assertExists()
             onNode(hasTextEqualTo("청약")).assertExists()
+        }
+
+        // 만기일을 설정했지만 목표 금액이 없으면 와이드 위젯에 0원 대신 "미설정"을 표시한다.
+        runGlanceAppWidgetUnitTest {
+            setAppWidgetSize(DpSize(300.dp, 160.dp))
+            provideComposable { SavingsWidgetContent(housing.copy(hasMaturity = true), checkDate) }
+            onNode(hasTextEqualTo("만기 금액")).assertExists()
+            onNode(hasTextEqualTo("미설정")).assertExists()
+            onNode(hasTextEqualTo("0원")).assertDoesNotExist()
         }
     }
 

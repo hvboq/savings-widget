@@ -65,8 +65,7 @@ import com.hvboq.savingswidget.model.Savings
 import com.hvboq.savingswidget.model.SavingsCalculator
 import com.hvboq.savingswidget.model.SavingsType
 import com.hvboq.savingswidget.model.TaxType
-import java.math.BigDecimal
-import java.math.RoundingMode
+import com.hvboq.savingswidget.widget.remainingPeriodLabel
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
@@ -250,9 +249,9 @@ private fun Long.toInput() = if (this <= 0L) "" else toString()
 
 /** 편집 화면 이율 입력 필드의 초기 문자열 (소수 3자리 보존, 0 이하/비유한 값은 빈 문자열). */
 internal fun initialRateInput(rate: Double): String {
-    if (rate <= 0.0 || !rate.isFinite()) return ""
-    val rounded = BigDecimal.valueOf(rate).setScale(3, RoundingMode.HALF_UP).stripTrailingZeros()
-    return if (rounded.compareTo(BigDecimal.ZERO) <= 0) "" else rounded.toPlainString()
+    if (rate <= 0.0) return ""
+    val text = Format.rateNumber(rate)
+    return if (text == "0") "" else text
 }
 
 internal fun moveStart(start: LocalDate, maturity: LocalDate, newStart: LocalDate): LocalDate {
@@ -510,16 +509,17 @@ fun SavingsEditScreen(
                         if (type != newType) {
                             haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                             type = newType
-                            if (initial == null) {
-                                if (newType == SavingsType.HOUSING_SUBSCRIPTION) {
-                                    hasMaturity = false
-                                }
-                                if (newType == SavingsType.YOUTH_POLICY && !userEditedTaxType) {
-                                    taxType = TaxType.TAX_EXEMPT
-                                }
+                            // 기존 주택청약으로 돌아오면 원래 만기 설정을, 새로 고르면 무기한을 기본으로 한다.
+                            hasMaturity = if (newType == SavingsType.HOUSING_SUBSCRIPTION) {
+                                initial?.takeIf { it.type == SavingsType.HOUSING_SUBSCRIPTION }?.hasMaturity ?: false
+                            } else {
+                                true
                             }
-                            if (newType != SavingsType.HOUSING_SUBSCRIPTION) {
-                                hasMaturity = true
+                            if (hasMaturity && !maturity.isAfter(start)) {
+                                maturity = start.plusMonths(12)
+                            }
+                            if (initial == null && newType == SavingsType.YOUTH_POLICY && !userEditedTaxType) {
+                                taxType = TaxType.TAX_EXEMPT
                             }
                         }
                     },
@@ -762,17 +762,16 @@ fun SavingsEditScreen(
                     GroupCard {
                         when {
                             type == SavingsType.FIXED_DEPOSIT -> {
-                                val expectedInterest = safeExpectedInterest(draft.finalAmount, status.estimatedPrincipal)
                                 DetailRow("예치 원금", Format.won(status.estimatedPrincipal))
                                 Hairline()
                                 DetailRow(
                                     "남은 기간",
-                                    if (status.isMatured) "만기 완료" else Format.remainingPeriod(today, maturity),
+                                    remainingPeriodLabel(draft, status, today),
                                 )
                                 Hairline()
                                 DetailRow(
                                     "예상 세후 이자",
-                                    if (draft.finalAmount > 0L) Format.won(expectedInterest) else "만기 금액 입력 전",
+                                    if (draft.finalAmount > 0L) Format.won(status.expectedInterest) else "만기 금액 입력 전",
                                 )
                                 if (milestones.isNotEmpty()) {
                                     Hairline()
@@ -780,17 +779,16 @@ fun SavingsEditScreen(
                                 }
                             }
                             type == SavingsType.FREE_INSTALLMENT && freeDepositMode == FreeDepositMode.DIRECT -> {
-                                val expectedInterest = safeExpectedInterest(draft.finalAmount, status.estimatedPrincipal)
                                 DetailRow("현재 금액", Format.won(status.estimatedPrincipal))
                                 Hairline()
                                 DetailRow(
                                     "남은 기간",
-                                    if (status.isMatured) "만기 완료" else Format.remainingPeriod(today, maturity),
+                                    remainingPeriodLabel(draft, status, today),
                                 )
                                 Hairline()
                                 DetailRow(
                                     "예상 세후 이자",
-                                    if (draft.finalAmount > 0L) Format.won(expectedInterest) else "목표 금액 미설정",
+                                    if (draft.finalAmount > 0L) Format.won(status.expectedInterest) else "목표 금액 미설정",
                                 )
                                 if (milestones.isNotEmpty()) {
                                     Hairline()
@@ -821,23 +819,13 @@ fun SavingsEditScreen(
                             }
                             else -> {
                                 val remaining = (status.totalCount - status.paidCount).coerceAtLeast(0)
-                                val projectedPrincipal = projectedPrincipalAtMaturity(
-                                    estimatedPrincipal = status.estimatedPrincipal,
-                                    remainingCount = remaining,
-                                    monthlyAmount = draft.monthlyAmount,
-                                )
-                                val expectedInterest = safeExpectedInterest(draft.finalAmount, projectedPrincipal)
-                                DetailRow("예상 원금", Format.won(projectedPrincipal))
+                                DetailRow("예상 원금", Format.won(status.principalAtMaturity))
                                 if (type == SavingsType.YOUTH_POLICY && effectiveBenefit > 0L) {
                                     Hairline()
-                                    val totalBenefit = BigDecimal.valueOf(effectiveBenefit)
-                                        .multiply(BigDecimal.valueOf(status.totalCount.toLong()))
-                                        .min(BigDecimal.valueOf(Long.MAX_VALUE))
-                                        .toLong()
-                                    DetailRow("예상 정부기여금", Format.won(totalBenefit))
+                                    DetailRow("예상 정부기여금", Format.won(status.totalBenefit))
                                 }
                                 Hairline()
-                                DetailRow("예상 세후 이자", if (draft.finalAmount > 0L) Format.won(expectedInterest) else "만기 금액 입력 전")
+                                DetailRow("예상 세후 이자", if (draft.finalAmount > 0L) Format.won(status.expectedInterest) else "만기 금액 입력 전")
                                 Hairline()
                                 DetailRow("총 납입 횟수", "${status.totalCount}회 · 남은 ${remaining}회")
                                 Hairline()

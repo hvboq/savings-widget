@@ -84,7 +84,9 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           working-directory: android
-          script: ./scripts/widget-snapshots.sh build/widget-snapshots
+          script: |
+            ./scripts/widget-snapshots.sh build/widget-snapshots
+            ./gradlew --stacktrace connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.hvboq.savingswidget.AppDeviceVerificationTest
       - name: Upload widget snapshots
         if: always()
         uses: actions/upload-artifact@v7

@@ -37,7 +37,7 @@ object Format {
     /** 4.5 → "4.5", 4.0 → "4", 3.25 → "3.25" */
     fun rateNumber(percent: Double): String {
         if (!percent.isFinite()) return ""
-        val rounded = BigDecimal.valueOf(percent).setScale(2, RoundingMode.HALF_UP).stripTrailingZeros()
+        val rounded = BigDecimal.valueOf(percent).setScale(3, RoundingMode.HALF_UP).stripTrailingZeros()
         return if (rounded.compareTo(BigDecimal.ZERO) == 0) "0" else rounded.toPlainString()
     }
 

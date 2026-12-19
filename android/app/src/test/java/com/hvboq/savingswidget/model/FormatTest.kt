@@ -28,7 +28,8 @@ class FormatTest {
     fun rates() {
         assertEquals("4.5%", Format.rate(4.5))
         assertEquals("4%", Format.rate(4.0))
-        assertEquals("3.26%", Format.rate(3.255))
+        assertEquals("3.255%", Format.rate(3.255))
+        assertEquals("3.256%", Format.rate(3.2555))
         assertEquals("0%", Format.rate(0.0))
     }
 
@@ -57,7 +58,8 @@ class FormatTest {
         assertEquals("", Format.rateNumber(Double.NaN))
         assertEquals("", Format.rateNumber(Double.POSITIVE_INFINITY))
         assertEquals("", Format.rateNumber(Double.NEGATIVE_INFINITY))
-        assertEquals("0", Format.rateNumber(-0.004))
+        assertEquals("-0.004", Format.rateNumber(-0.004))
+        assertEquals("0", Format.rateNumber(-0.0004))
     }
 
     @Test

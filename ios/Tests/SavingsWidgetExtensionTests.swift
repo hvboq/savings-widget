@@ -270,8 +270,13 @@ final class SavingsWidgetExtensionTests: XCTestCase {
 
         let maturedRecord = WidgetSavingsRecord(deposit, today: deposit.maturityDate)
         XCTAssertEqual(maturedRecord.widgetAmountLabel, "만기 금액")
-        XCTAssertEqual(maturedRecord.progressFooterDetail, "만기 완료")
+        XCTAssertEqual(maturedRecord.progressFooterDetail, "오늘 만기")
+        XCTAssertEqual(maturedRecord.remainingPeriodLabel, "오늘 만기")
         XCTAssertEqual(SavingsWidgetSupport.inlineSummary(for: maturedRecord), "정기예금 1년 · 10,296,100원 · 만기")
+
+        let afterRecord = WidgetSavingsRecord(deposit, today: deposit.maturityDate.plusDays(1))
+        XCTAssertEqual(afterRecord.progressFooterDetail, "만기 완료")
+        XCTAssertEqual(afterRecord.remainingPeriodLabel, "만기 완료")
     }
 
     func testOpenEndedHousingInlineSummaryBadgeAndUpcomingDeposits() {

@@ -13,6 +13,7 @@ private struct StatusCase: Decodable {
 
     struct Expected: Decodable {
         let estimatedPrincipal, principalAtMaturity, displayAmount, expectedInterest: Int64
+        let totalBenefit: Int64?
         let progress: Double
         let paidCount, totalCount, daysToMaturity: Int
         let nextDepositDate: CalendarDate?
@@ -83,7 +84,7 @@ final class CrossPlatformParityTests: XCTestCase {
                 estimatedPrincipal: e.estimatedPrincipal, principalAtMaturity: e.principalAtMaturity,
                 displayAmount: e.displayAmount, progress: e.progress, paidCount: e.paidCount, totalCount: e.totalCount,
                 daysToMaturity: e.daysToMaturity, nextDepositDate: e.nextDepositDate,
-                isMatured: e.isMatured, expectedInterest: e.expectedInterest
+                isMatured: e.isMatured, expectedInterest: e.expectedInterest, totalBenefit: e.totalBenefit ?? 0
             )
             XCTAssertEqual(SavingsCalculator.status(test.savings, test.today), expected, test.savings.name)
         }

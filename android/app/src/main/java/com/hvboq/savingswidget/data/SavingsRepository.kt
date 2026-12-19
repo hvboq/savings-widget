@@ -3,6 +3,7 @@ package com.hvboq.savingswidget.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
@@ -24,8 +25,8 @@ private val Context.savingsDataStore: DataStore<Preferences> by preferencesDataS
 )
 
 /** 앱과 위젯이 함께 쓰는 적금 저장소 (같은 프로세스의 DataStore 하나를 공유). */
-class SavingsRepository(context: Context) {
-    private val dataStore = context.applicationContext.savingsDataStore
+class SavingsRepository internal constructor(private val dataStore: DataStore<Preferences>) {
+    constructor(context: Context) : this(context.applicationContext.savingsDataStore)
 
     val savings: Flow<List<Savings>> = dataStore.data
         .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
@@ -37,7 +38,7 @@ class SavingsRepository(context: Context) {
     suspend fun upsert(item: Savings) {
         if (!item.interestRate.isFinite() || !isValidSavingsId(item.id)) return
         dataStore.edit { prefs ->
-            val items = SavingsJson.decode(prefs[KEY]).toMutableList()
+            val items = prefs.readForWrite().toMutableList()
             val index = items.indexOfFirst { it.id == item.id }
             if (index >= 0) items[index] = item else items += item
             prefs[KEY] = SavingsJson.encode(items)
@@ -46,11 +47,23 @@ class SavingsRepository(context: Context) {
 
     suspend fun delete(id: String) {
         dataStore.edit { prefs ->
-            prefs[KEY] = SavingsJson.encode(SavingsJson.decode(prefs[KEY]).filterNot { it.id == id })
+            // 읽을 수 없는 데이터는 지울 항목도 알 수 없으므로 그대로 둔다.
+            val items = SavingsJson.decodeOrNull(prefs[KEY]) ?: return@edit
+            prefs[KEY] = SavingsJson.encode(items.filterNot { it.id == id })
+        }
+    }
+
+    /** 읽을 수 없는 기존 데이터는 덮어쓰기 전에 백업 키로 옮겨 복구할 수 있게 둔다. */
+    private fun MutablePreferences.readForWrite(): List<Savings> {
+        val raw = this[KEY]
+        return SavingsJson.decodeOrNull(raw) ?: run {
+            if (raw != null) this[BACKUP_KEY] = raw
+            emptyList()
         }
     }
 
     private companion object {
         val KEY = stringPreferencesKey("savings_json")
+        val BACKUP_KEY = stringPreferencesKey("savings_json_unreadable_backup")
     }
 }

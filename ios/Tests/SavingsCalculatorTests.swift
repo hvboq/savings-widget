@@ -8,6 +8,20 @@ final class SavingsCalculatorTests: XCTestCase {
         monthlyAmount: 1_000_000, finalAmount: 12_300_000, interestRate: 4.5
     )
 
+    func testEstimateInterestPreservesBoundaryAndNonFiniteFallback() {
+        XCTAssertEqual(SavingsCalculator.estimateFinalAmount(1_199_999, 0.001, 1, taxRate: 0), 1_200_000)
+        XCTAssertEqual(SavingsCalculator.estimateFinalAmount(1_199_998, 0.001, 1, taxRate: 0), 1_199_998)
+        XCTAssertEqual(SavingsCalculator.estimateFinalAmount(1, .nan, 1), 1)
+        XCTAssertEqual(SavingsCalculator.estimateFinalAmount(1, .infinity, 1), .min)
+        let start = CalendarDate(2026, 1, 1)
+        let maturity = CalendarDate(2027, 1, 1)
+        XCTAssertEqual(SavingsCalculator.estimateDepositFinalAmount(9_000_000_000_000, 999.999, startDate: start, maturityDate: CalendarDate(202026, 1, 1), taxRate: 0) &- 9_000_000_000_000, .max)
+        XCTAssertEqual(SavingsCalculator.estimateDepositFinalAmount(16_795_580, 0.001, startDate: start, maturityDate: maturity, taxRate: 0.095), 16_795_732)
+        XCTAssertEqual(SavingsCalculator.estimateDepositFinalAmount(16_795_579, 0.001, startDate: start, maturityDate: maturity, taxRate: 0.095), 16_795_730)
+        XCTAssertEqual(SavingsCalculator.estimateDepositFinalAmount(1, .nan, startDate: start, maturityDate: maturity), 1)
+        XCTAssertEqual(SavingsCalculator.estimateDepositFinalAmount(1, .infinity, startDate: start, maturityDate: maturity), .min)
+    }
+
     func testMonthEndKeepsOriginalDayAndExcludesMaturity() {
         let start = CalendarDate(2026, 1, 31)
         XCTAssertEqual(SavingsCalculator.depositDates(start, CalendarDate(2026, 5, 31)),
@@ -57,6 +71,33 @@ final class SavingsCalculatorTests: XCTestCase {
         XCTAssertFalse(s.isMatured)
         XCTAssertEqual(s.expectedInterest, 300_000)
         XCTAssertEqual(Format.percent(s.progress), "89%")
+    }
+
+    func testYouthInterestExcludesBenefitAndSaturates() {
+        var youth = savings
+        youth.type = .youth
+        youth.monthlyBenefit = 30_000
+        youth.finalAmount = 12_660_000
+        XCTAssertEqual(SavingsCalculator.status(youth, youth.currentAmountDate).expectedInterest, 300_000)
+        XCTAssertEqual(SavingsCalculator.status(youth, youth.maturityDate).expectedInterest, 300_000)
+        youth.finalAmount = 12_360_000
+        XCTAssertEqual(SavingsCalculator.status(youth, youth.currentAmountDate).expectedInterest, 0)
+        youth.type = .regular
+        youth.finalAmount = 12_660_000
+        XCTAssertEqual(SavingsCalculator.status(youth, youth.currentAmountDate).expectedInterest, 660_000)
+        youth.type = .youth
+        youth.monthlyBenefit = -1
+        XCTAssertEqual(SavingsCalculator.status(youth, youth.currentAmountDate).expectedInterest, 660_000)
+        youth.monthlyBenefit = .max
+        XCTAssertEqual(SavingsCalculator.status(youth, youth.currentAmountDate).expectedInterest, 0)
+        youth.monthlyBenefit = 30_000
+        youth.currentAmount = Int64.max - 1
+        youth.monthlyAmount = 100
+        XCTAssertEqual(SavingsCalculator.status(youth, youth.currentAmountDate).expectedInterest, 0)
+        youth.type = .deposit
+        youth.currentAmount = .min
+        youth.finalAmount = 1
+        XCTAssertEqual(SavingsCalculator.status(youth, youth.currentAmountDate).expectedInterest, .max)
     }
 
     func testStatusAddsDepositsOnlyAfterBaseAndThroughToday() {
@@ -361,5 +402,21 @@ final class SavingsCalculatorTests: XCTestCase {
             )
         ]
         XCTAssertEqual(SavingsJson.decode(SavingsJson.encode(extended)), extended)
+    }
+
+    func testUnknownEnumValuesFallBackToDefaultsAndUnreadableDataIsFlagged() throws {
+        let future = #"[{"id":"f","name":"미래 유형","startDate":"2026-01-10","maturityDate":"2027-01-10","currentAmount":1000,"currentAmountDate":"2026-01-10","monthlyAmount":100,"finalAmount":2000,"interestRate":3.0,"type":"pension","freeDepositMode":"weekly","taxType":"isa","hasMaturity":null}]"#
+        let decoded = try XCTUnwrap(SavingsJson.decodeOrNil(future)?.first)
+        XCTAssertEqual(decoded.type, .regular)
+        XCTAssertEqual(decoded.freeDepositMode, .direct)
+        XCTAssertEqual(decoded.taxType, .standard)
+        XCTAssertTrue(decoded.hasMaturity)
+        XCTAssertEqual(decoded.currentAmount, 1000)
+
+        XCTAssertEqual(SavingsJson.decodeOrNil(nil), [])
+        XCTAssertEqual(SavingsJson.decodeOrNil("  "), [])
+        XCTAssertEqual(SavingsJson.decodeOrNil("[]"), [])
+        XCTAssertNil(SavingsJson.decodeOrNil("{damaged"))
+        XCTAssertTrue(SavingsJson.decode("{damaged").isEmpty)
     }
 }

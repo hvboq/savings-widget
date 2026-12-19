@@ -76,6 +76,64 @@
   "status": [
     {
       "savings": {
+        "id": "youth-saturation",
+        "name": "청년 적금 원금 및 기여금 포화",
+        "startDate": "2026-01-10",
+        "maturityDate": "2027-01-10",
+        "currentAmount": 9223372036854775806,
+        "currentAmountDate": "2026-01-10",
+        "monthlyAmount": 100,
+        "finalAmount": 9223372036854775807,
+        "interestRate": 0.0,
+        "type": "youth",
+        "monthlyBenefit": 9223372036854775807
+      },
+      "today": "2026-01-10",
+      "expected": {
+        "estimatedPrincipal": 9223372036854775806,
+        "principalAtMaturity": 9223372036854775807,
+        "totalBenefit": 9223372036854775807,
+        "displayAmount": 9223372036854775806,
+        "progress": 1.0,
+        "paidCount": 1,
+        "totalCount": 12,
+        "daysToMaturity": 365,
+        "nextDepositDate": "2026-02-10",
+        "isMatured": false,
+        "expectedInterest": 0
+      }
+    },
+    {
+      "savings": {
+        "id": "youth-benefit",
+        "name": "청년 적금 기여금 제외 이자",
+        "startDate": "2026-01-10",
+        "maturityDate": "2027-01-10",
+        "currentAmount": 6400000,
+        "currentAmountDate": "2026-06-10",
+        "monthlyAmount": 1000000,
+        "finalAmount": 12800000,
+        "interestRate": 4.5,
+        "type": "youth",
+        "monthlyBenefit": 30000
+      },
+      "today": "2026-06-10",
+      "expected": {
+        "estimatedPrincipal": 6400000,
+        "principalAtMaturity": 12400000,
+        "totalBenefit": 360000,
+        "displayAmount": 6400000,
+        "progress": 0.5,
+        "paidCount": 6,
+        "totalCount": 12,
+        "daysToMaturity": 214,
+        "nextDepositDate": "2026-07-10",
+        "isMatured": false,
+        "expectedInterest": 40000
+      }
+    },
+    {
+      "savings": {
         "id": "test",
         "name": "시작 전",
         "startDate": "2026-01-10",
@@ -493,6 +551,27 @@
       "expected": 20328750,
       "taxRate": 0.0,
       "monthlyBenefit": 30000
+    },
+    {
+      "monthlyAmount": 85317737687,
+      "annualRatePercent": 4.137,
+      "depositCount": 97,
+      "taxRate": 0.095,
+      "expected": 9541022933244
+    },
+    {
+      "monthlyAmount": 1199999,
+      "annualRatePercent": 0.001,
+      "depositCount": 1,
+      "taxRate": 0,
+      "expected": 1200000
+    },
+    {
+      "monthlyAmount": 1199998,
+      "annualRatePercent": 0.001,
+      "depositCount": 1,
+      "taxRate": 0,
+      "expected": 1199998
     }
   ],
   "estimateDepositFinalAmount": [
@@ -527,6 +606,38 @@
       "maturityDate": "2027-01-10",
       "taxRate": 0.154,
       "expected": 10000000
+    },
+    {
+      "principal": 4656260726580,
+      "annualRatePercent": 6.206,
+      "startDate": "2026-01-31",
+      "maturityDate": "2028-05-31",
+      "taxRate": 0.095,
+      "expected": 5266463850006
+    },
+    {
+      "principal": 6474141973029,
+      "annualRatePercent": 4.25,
+      "startDate": "2026-01-01",
+      "maturityDate": "2027-07-27",
+      "taxRate": 0,
+      "expected": 6905337565807
+    },
+    {
+      "principal": 16795580,
+      "annualRatePercent": 0.001,
+      "startDate": "2026-01-01",
+      "maturityDate": "2027-01-01",
+      "taxRate": 0.095,
+      "expected": 16795732
+    },
+    {
+      "principal": 16795579,
+      "annualRatePercent": 0.001,
+      "startDate": "2026-01-01",
+      "maturityDate": "2027-01-01",
+      "taxRate": 0.095,
+      "expected": 16795730
     }
   ],
   "format": {
@@ -587,11 +698,23 @@
       },
       {
         "input": 3.255,
-        "expected": "3.26"
+        "expected": "3.255"
       },
       {
         "input": 1.005,
-        "expected": "1.01"
+        "expected": "1.005"
+      },
+      {
+        "input": 3.2555,
+        "expected": "3.256"
+      },
+      {
+        "input": -0.0004,
+        "expected": "0"
+      },
+      {
+        "input": 0.001,
+        "expected": "0.001"
       },
       {
         "input": 0.0,

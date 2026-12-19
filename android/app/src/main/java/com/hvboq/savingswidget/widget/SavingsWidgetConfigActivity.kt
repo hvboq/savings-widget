@@ -140,22 +140,17 @@ class SavingsWidgetConfigActivity : ComponentActivity() {
                         } catch (_: Exception) {
                             null
                         }
-                        if (!initialSelectionLoaded) {
-                            selectedId = savedSelection
-                            initialSelectionLoaded = true
-                        }
+                        selectedId = savedSelection
+                        initialSelectionLoaded = true
                     }
                 }
 
                 WidgetConfigScreen(
-                    items = items,
+                    items = widgetConfigItems(items, initialSelectionLoaded),
                     selectedId = selectedId,
                     today = today,
                     onCancel = { finish() },
-                    onSelect = {
-                        selectedId = it
-                        initialSelectionLoaded = true
-                    },
+                    onSelect = { selectedId = it },
                     onConfirm = { id -> confirm(glanceId, id, resultIntent, openApp = false) },
                     onOpenApp = { confirm(glanceId, null, resultIntent, openApp = true) },
                 )
@@ -199,6 +194,9 @@ class SavingsWidgetConfigActivity : ComponentActivity() {
         enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
     }
 }
+
+internal fun widgetConfigItems(items: List<Savings>?, initialSelectionLoaded: Boolean): List<Savings>? =
+    if (initialSelectionLoaded) items else null
 
 @Composable
 private fun WidgetConfigScreen(

@@ -11,6 +11,7 @@ struct SavingsStatus: Equatable, Sendable {
     let nextDepositDate: CalendarDate?
     let isMatured: Bool
     let expectedInterest: Int64
+    let totalBenefit: Int64
 }
 
 enum SavingsCalculator {
@@ -30,6 +31,16 @@ enum SavingsCalculator {
 
     static func openEndedDepositDates(_ startDate: CalendarDate) -> [CalendarDate] {
         (0..<MAX_DEPOSITS).map { startDate.plusMonths($0) }
+    }
+
+    static func projectedPrincipalAtMaturity(estimatedPrincipal: Int64, remainingCount: Int, monthlyAmount: Int64) -> Int64 {
+        let exact = Decimal(estimatedPrincipal) + Decimal(max(0, monthlyAmount)) * Decimal(max(0, remainingCount))
+        return NSDecimalNumber(decimal: min(max(exact, Decimal(Int64.min)), Decimal(Int64.max))).int64Value
+    }
+
+    static func expectedInterest(finalAmount: Int64, projectedPrincipal: Int64, totalBenefit: Int64 = 0) -> Int64 {
+        let diff = Decimal(finalAmount) - Decimal(projectedPrincipal) - Decimal(max(0, totalBenefit))
+        return NSDecimalNumber(decimal: min(max(diff, Decimal(0)), Decimal(Int64.max))).int64Value
     }
 
     static func status(_ savings: Savings, _ today: CalendarDate) -> SavingsStatus {
@@ -56,7 +67,8 @@ enum SavingsCalculator {
                 daysToMaturity: daysToMaturity,
                 nextDepositDate: nil,
                 isMatured: matured,
-                expectedInterest: max(0, savings.finalAmount &- principal)
+                expectedInterest: expectedInterest(finalAmount: savings.finalAmount, projectedPrincipal: principal),
+                totalBenefit: 0
             )
         }
 
@@ -77,7 +89,8 @@ enum SavingsCalculator {
                 daysToMaturity: 0,
                 nextDepositDate: savings.monthlyAmount > 0 ? dates.dropFirst(paid.count).first : nil,
                 isMatured: false,
-                expectedInterest: max(0, savings.finalAmount &- principal)
+                expectedInterest: expectedInterest(finalAmount: savings.finalAmount, projectedPrincipal: principal),
+                totalBenefit: 0
             )
         }
 
@@ -106,7 +119,8 @@ enum SavingsCalculator {
                 daysToMaturity: daysToMaturity,
                 nextDepositDate: nil,
                 isMatured: matured,
-                expectedInterest: max(0, savings.finalAmount &- principal)
+                expectedInterest: expectedInterest(finalAmount: savings.finalAmount, projectedPrincipal: principal),
+                totalBenefit: 0
             )
         }
 
@@ -126,7 +140,12 @@ enum SavingsCalculator {
         } else {
             progress = 0
         }
-        let atMaturity = principal &+ (savings.monthlyAmount &* Int64(dates.count - paid.count))
+        let atMaturity = projectedPrincipalAtMaturity(
+            estimatedPrincipal: principal, remainingCount: dates.count - paid.count, monthlyAmount: savings.monthlyAmount
+        )
+        let benefit = savings.type == .youth
+            ? projectedPrincipalAtMaturity(estimatedPrincipal: 0, remainingCount: dates.count, monthlyAmount: savings.monthlyBenefit)
+            : 0
         let showFinalAmount = matured && (savings.type == .regular || savings.finalAmount > 0)
         return SavingsStatus(
             estimatedPrincipal: principal,
@@ -137,7 +156,8 @@ enum SavingsCalculator {
             daysToMaturity: today.days(until: savings.maturityDate),
             nextDepositDate: (savings.type == .housing && savings.monthlyAmount <= 0) ? nil : dates.dropFirst(paid.count).first,
             isMatured: matured,
-            expectedInterest: max(0, savings.finalAmount &- atMaturity)
+            expectedInterest: expectedInterest(finalAmount: savings.finalAmount, projectedPrincipal: atMaturity, totalBenefit: benefit),
+            totalBenefit: benefit
         )
     }
 
@@ -155,7 +175,9 @@ enum SavingsCalculator {
         let n = Double(depositCount)
         let interest = Double(monthlyAmount) * annualRatePercent * n * (n + 1) / 2400
         let net = floor(interest * (1 - taxRate) + 1e-6)
-        let netWon = saturateToInt64(net)
+        let netWon = (0...MAX_DEPOSITS).contains(depositCount)
+            ? exactInterest(monthlyAmount, annualRatePercent, Int64(depositCount) * Int64(depositCount + 1), 2400, taxRate) ?? saturateToInt64(net)
+            : saturateToInt64(net)
         let benefit = max(0, monthlyBenefit) &* Int64(max(0, depositCount))
         return monthlyAmount &* Int64(depositCount) &+ benefit &+ netWon
     }
@@ -169,15 +191,30 @@ enum SavingsCalculator {
     ) -> Int64 {
         guard maturityDate > startDate, principal > 0 else { return max(0, principal) }
         let rawMonths = Int64(maturityDate.year - startDate.year) * 12 + Int64(maturityDate.month - startDate.month)
-        let gross: Double
-        if rawMonths >= 1, rawMonths <= Int64(MAX_DEPOSITS), startDate.plusMonths(Int(rawMonths)) == maturityDate {
-            gross = Double(principal) * annualRatePercent * Double(rawMonths) / 1200
-        } else {
-            let days = startDate.days(until: maturityDate)
-            gross = Double(principal) * annualRatePercent * Double(days) / 36500
-        }
+        let wholeMonths = rawMonths >= 1 && rawMonths <= Int64(MAX_DEPOSITS) && startDate.plusMonths(Int(rawMonths)) == maturityDate
+        let duration = wholeMonths ? rawMonths : Int64(startDate.days(until: maturityDate))
+        let divisor: Int64 = wholeMonths ? 1200 : 36500
+        let gross = Double(principal) * annualRatePercent * Double(duration) / Double(divisor)
         let net = floor(gross * (1 - taxRate) + 1e-6)
-        return principal &+ saturateToInt64(net)
+        return principal &+ (exactInterest(principal, annualRatePercent, duration, divisor, taxRate) ?? saturateToInt64(net))
+    }
+
+    // 입력 가능한 금액과 소수 세 자리 이율·세율만 십진수로 계산한다.
+    private static func exactInterest(_ amount: Int64, _ rate: Double, _ duration: Int64, _ divisor: Int64, _ taxRate: Double) -> Int64? {
+        guard (0...9_999_999_999_999).contains(amount), (0...999.999).contains(rate), (0...1).contains(taxRate),
+              var rateDecimal = Decimal(string: String(rate), locale: Locale(identifier: "en_US_POSIX")),
+              var taxDecimal = Decimal(string: String(taxRate), locale: Locale(identifier: "en_US_POSIX")) else { return nil }
+        var roundedRate = Decimal()
+        var roundedTax = Decimal()
+        NSDecimalRound(&roundedRate, &rateDecimal, 3, .plain)
+        NSDecimalRound(&roundedTax, &taxDecimal, 3, .plain)
+        guard roundedRate == rateDecimal, roundedTax == taxDecimal else { return nil }
+        let divisorDecimal = Decimal(divisor)
+        var net = (Decimal(amount) * rateDecimal * Decimal(duration) * (1 - taxDecimal) + divisorDecimal / 1_000_000) / divisorDecimal
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &net, 0, .down)
+        if rounded >= Decimal(Int64.max) { return .max }
+        return NSDecimalNumber(decimal: rounded).int64Value
     }
 
     private static func saturateToInt64(_ value: Double) -> Int64 {

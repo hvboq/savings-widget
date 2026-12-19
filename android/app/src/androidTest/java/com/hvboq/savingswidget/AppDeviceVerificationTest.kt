@@ -28,6 +28,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -53,6 +56,7 @@ import com.hvboq.savingswidget.ui.WidgetPreviewSize
 import com.hvboq.savingswidget.widget.SavingsPortfolioWidgetReceiver
 import com.hvboq.savingswidget.widget.SavingsWidgetReceiver
 import com.hvboq.savingswidget.widget.WidgetUpdater
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -63,6 +67,8 @@ import java.io.File
 import java.time.LocalDate
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+
+private val Context.verificationStore by preferencesDataStore(name = "savings_device_verification")
 
 /**
  * 실제 기기(잠금 화면 해제 없이 오프스크린 포함)에서 매니페스트·저장소·위젯 갱신·Compose 렌더링을 검증한다.
@@ -169,8 +175,9 @@ class AppDeviceVerificationTest {
 
     @Test
     fun dataStoreCrudSortingAndWidgetUpdaterRefresh_succeedOnDevice() = runBlocking {
-        val repo = SavingsRepository(context)
-        clearRepository(repo)
+        val testStore = context.verificationStore
+        val repo = SavingsRepository(testStore)
+        testStore.edit { it.clear() }
         try {
             repo.upsert(activeSavings)
             repo.upsert(maxAmountSavings)
@@ -215,7 +222,29 @@ class AppDeviceVerificationTest {
 
             WidgetUpdater.refresh(context)
         } finally {
-            clearRepository(repo)
+            testStore.edit { it.clear() }
+        }
+    }
+
+    @Test
+    fun unreadableSavingsSurviveDeleteAndAreBackedUpBeforeSave() = runBlocking {
+        val testStore = context.verificationStore
+        val repo = SavingsRepository(testStore)
+        val key = stringPreferencesKey("savings_json")
+        val backupKey = stringPreferencesKey("savings_json_unreadable_backup")
+        val damaged = "{damaged"
+        try {
+            testStore.edit {
+                it.clear()
+                it[key] = damaged
+            }
+            repo.delete(activeSavings.id)
+            assertEquals(damaged, testStore.data.first()[key])
+            repo.upsert(activeSavings)
+            assertEquals(listOf(activeSavings), repo.getAll())
+            assertEquals(damaged, testStore.data.first()[backupKey])
+        } finally {
+            testStore.edit { it.clear() }
         }
     }
 
@@ -513,13 +542,6 @@ class AppDeviceVerificationTest {
         config.fontScale = fontScale
         config.densityDpi = densityDpi
         return createConfigurationContext(config)
-    }
-
-    private suspend fun clearRepository(repo: SavingsRepository) {
-        for (item in repo.getAll()) {
-            repo.delete(item.id)
-        }
-        assertTrue(repo.getAll().isEmpty())
     }
 
     private fun resolveActivityCompat(pm: PackageManager, intent: Intent) =

@@ -49,6 +49,8 @@ class CrossPlatformParityTest {
                 nextDepositDate = e.field("nextDepositDate").contentOrNull?.let(LocalDate::parse),
                 isMatured = e.field("isMatured").boolean,
                 expectedInterest = e.field("expectedInterest").long,
+                principalAtMaturity = e.field("principalAtMaturity").long,
+                totalBenefit = e["totalBenefit"]?.jsonPrimitive?.long ?: 0L,
             )
             assertEquals(savings.name, expected, SavingsCalculator.status(savings, case.date("today")))
         }

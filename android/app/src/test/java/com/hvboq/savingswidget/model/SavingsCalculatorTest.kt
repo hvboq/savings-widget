@@ -9,6 +9,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
+import java.util.UUID
 
 class SavingsCalculatorTest {
 
@@ -23,6 +24,29 @@ class SavingsCalculatorTest {
         finalAmount = 12_300_000,
         interestRate = 4.5,
     )
+
+    @Test
+    fun json_missingIdsRemainStableAndAvoidExplicitCollisions() {
+        val legacy = SavingsJson.encode(listOf(savings)).removePrefix("[").removeSuffix("]")
+            .replace("\"id\":\"test\",", "")
+        val candidate = SavingsJson.decode("[$legacy]").single().id
+        assertEquals(candidate, UUID.fromString(candidate).toString())
+        assertEquals(candidate, SavingsJson.decode("[{\"id\":null,${legacy.drop(1)}]").single().id)
+        val explicit = SavingsJson.encode(listOf(savings.copy(id = candidate))).removePrefix("[").removeSuffix("]")
+        val raw = "[$legacy,$explicit,$legacy]"
+        val items = SavingsJson.decode(raw)
+        assertEquals(items, SavingsJson.decode(raw))
+        assertEquals(candidate, items[1].id)
+        assertEquals(3, items.map { it.id }.toSet().size)
+        assertTrue(items[0].id != candidate)
+        assertEquals(9, Json.parseToJsonElement(SavingsJson.encode(items)).jsonArray.first().jsonObject.size)
+
+        val edited = items[0].copy(name = "수정")
+        val reread = SavingsJson.decode(raw).map { if (it.id == edited.id) edited else it }
+        assertEquals(listOf(edited, items[1], items[2]), SavingsJson.decode(SavingsJson.encode(reread)))
+        val remaining = SavingsJson.decode(raw).filterNot { it.id == items[0].id }
+        assertEquals(items.drop(1), SavingsJson.decode(SavingsJson.encode(remaining)))
+    }
 
     @Test
     fun depositDates_clampToMonthEnd_andExcludeMaturityDay() {
@@ -56,6 +80,19 @@ class SavingsCalculatorTest {
         assertFalse(status.isMatured)
         assertEquals(300_000, status.expectedInterest)
         assertEquals("89%", Format.percent(status.progress))
+    }
+
+    @Test
+    fun status_youthInterestExcludesBenefitAndSaturates() {
+        val youth = savings.copy(type = SavingsType.YOUTH_POLICY, monthlyBenefit = 30_000L, finalAmount = 12_660_000L)
+        assertEquals(300_000L, SavingsCalculator.status(youth, youth.currentAmountDate).expectedInterest)
+        assertEquals(300_000L, SavingsCalculator.status(youth, youth.maturityDate).expectedInterest)
+        assertEquals(0L, SavingsCalculator.status(youth.copy(finalAmount = 12_360_000L), youth.currentAmountDate).expectedInterest)
+        assertEquals(660_000L, SavingsCalculator.status(youth.copy(type = SavingsType.REGULAR_INSTALLMENT), youth.currentAmountDate).expectedInterest)
+        assertEquals(660_000L, SavingsCalculator.status(youth.copy(monthlyBenefit = -1L), youth.currentAmountDate).expectedInterest)
+        assertEquals(0L, SavingsCalculator.status(youth.copy(monthlyBenefit = Long.MAX_VALUE), youth.currentAmountDate).expectedInterest)
+        assertEquals(0L, SavingsCalculator.status(youth.copy(currentAmount = Long.MAX_VALUE - 1, monthlyAmount = 100), youth.currentAmountDate).expectedInterest)
+        assertEquals(Long.MAX_VALUE, SavingsCalculator.status(youth.copy(type = SavingsType.FIXED_DEPOSIT, currentAmount = Long.MIN_VALUE, finalAmount = 1), youth.currentAmountDate).expectedInterest)
     }
 
     @Test
@@ -117,6 +154,24 @@ class SavingsCalculatorTest {
             0,
             SavingsCalculator.scheduledPrincipal(savings.startDate, savings.maturityDate, 1_000_000, LocalDate.of(2026, 1, 9)),
         )
+    }
+
+    @Test
+    fun estimateInterest_preservesBoundaryAndNonFiniteFallback() {
+        assertEquals(1_200_000L, SavingsCalculator.estimateFinalAmount(1_199_999L, 0.001, 1, taxRate = 0.0))
+        assertEquals(1_199_998L, SavingsCalculator.estimateFinalAmount(1_199_998L, 0.001, 1, taxRate = 0.0))
+        assertEquals(1L, SavingsCalculator.estimateFinalAmount(1L, Double.NaN, 1))
+        assertEquals(Long.MIN_VALUE, SavingsCalculator.estimateFinalAmount(1L, Double.POSITIVE_INFINITY, 1))
+        val start = LocalDate.of(2026, 1, 1)
+        val maturity = LocalDate.of(2027, 1, 1)
+        assertEquals(
+            Long.MAX_VALUE,
+            SavingsCalculator.estimateDepositFinalAmount(9_000_000_000_000L, 999.999, start, LocalDate.of(202026, 1, 1), 0.0) - 9_000_000_000_000L,
+        )
+        assertEquals(16_795_732L, SavingsCalculator.estimateDepositFinalAmount(16_795_580L, 0.001, start, maturity, 0.095))
+        assertEquals(16_795_730L, SavingsCalculator.estimateDepositFinalAmount(16_795_579L, 0.001, start, maturity, 0.095))
+        assertEquals(1L, SavingsCalculator.estimateDepositFinalAmount(1L, Double.NaN, start, maturity))
+        assertEquals(Long.MIN_VALUE, SavingsCalculator.estimateDepositFinalAmount(1L, Double.POSITIVE_INFINITY, start, maturity))
     }
 
     @Test
@@ -365,5 +420,25 @@ class SavingsCalculatorTest {
             ),
         )
         assertEquals(extended, SavingsJson.decode(SavingsJson.encode(extended)))
+    }
+
+    @Test
+    fun json_unknownEnumValuesFallBackToDefaults_andUnreadableDataIsFlagged() {
+        val future =
+            """[{"id":"f","name":"미래 유형","startDate":"2026-01-10","maturityDate":"2027-01-10",""" +
+                """"currentAmount":1000,"currentAmountDate":"2026-01-10","monthlyAmount":100,"finalAmount":2000,""" +
+                """"interestRate":3.0,"type":"pension","freeDepositMode":"weekly","taxType":"isa","hasMaturity":null}]"""
+        val decoded = SavingsJson.decodeOrNull(future)!!.single()
+        assertEquals(SavingsType.REGULAR_INSTALLMENT, decoded.type)
+        assertEquals(FreeDepositMode.DIRECT, decoded.freeDepositMode)
+        assertEquals(TaxType.STANDARD, decoded.taxType)
+        assertTrue(decoded.hasMaturity)
+        assertEquals(1000L, decoded.currentAmount)
+
+        assertEquals(emptyList<Savings>(), SavingsJson.decodeOrNull(null))
+        assertEquals(emptyList<Savings>(), SavingsJson.decodeOrNull("  "))
+        assertEquals(emptyList<Savings>(), SavingsJson.decodeOrNull("[]"))
+        assertNull(SavingsJson.decodeOrNull("{damaged"))
+        assertTrue(SavingsJson.decode("{damaged").isEmpty())
     }
 }

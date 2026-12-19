@@ -103,19 +103,19 @@ struct WidgetSavingsRecord: Identifiable, Sendable {
         }
     }
 
+    /// 만기일 당일은 "오늘 만기", 지난 뒤에는 "만기 완료"로 표시하는 남은 기간 문구.
+    var remainingPeriodLabel: String {
+        status.daysToMaturity < 0 ? "만기 완료" : Format.remainingPeriod(today, savings.maturityDate)
+    }
+
     var progressFooterDetail: String {
-        switch savings.type {
-        case .deposit:
-            if status.isMatured { return "만기 완료" }
-            if status.daysToMaturity == 0 { return "오늘 만기" }
-            return "\(Format.remainingPeriod(today, savings.maturityDate)) 남음"
-        case .housing where savings.isOpenEnded:
-            return "\(status.paidCount)회 납입"
-        case .free where savings.freeDepositMode == .direct:
-            return status.isMatured ? "만기 완료" : "\(Format.remainingPeriod(today, savings.maturityDate)) 남음"
-        default:
-            return "\(status.paidCount)/\(status.totalCount)회"
+        if savings.isOpenEnded { return "\(status.paidCount)회 납입" }
+        if savings.type == .deposit || (savings.type == .free && savings.freeDepositMode == .direct) {
+            return status.daysToMaturity > 0
+                ? "\(Format.remainingPeriod(today, savings.maturityDate)) 남음"
+                : remainingPeriodLabel
         }
+        return "\(status.paidCount)/\(status.totalCount)회"
     }
 
     var upcomingDeposits: ArraySlice<CalendarDate> {

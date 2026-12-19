@@ -1,5 +1,7 @@
 package com.hvboq.savingswidget.model
 
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import kotlin.math.floor
@@ -19,8 +21,10 @@ data class SavingsStatus(
     val daysToMaturity: Long,
     val nextDepositDate: LocalDate?,
     val isMatured: Boolean,
-    /** 만기 금액 - 만기 시 예상 원금 (0 이상) */
+    /** 만기 금액에서 예상 원금과 정부기여금을 제외한 이자 (0 이상) */
     val expectedInterest: Long,
+    val principalAtMaturity: Long = estimatedPrincipal,
+    val totalBenefit: Long = 0L,
 )
 
 /**
@@ -53,6 +57,20 @@ object SavingsCalculator {
     fun openEndedDepositDates(startDate: LocalDate): List<LocalDate> =
         List(MAX_DEPOSITS) { startDate.plusMonths(it.toLong()) }
 
+    fun projectedPrincipalAtMaturity(estimatedPrincipal: Long, remainingCount: Int, monthlyAmount: Long): Long =
+        BigDecimal.valueOf(estimatedPrincipal)
+            .add(BigDecimal.valueOf(monthlyAmount.coerceAtLeast(0L))
+                .multiply(BigDecimal.valueOf(remainingCount.coerceAtLeast(0).toLong())))
+            .coerceIn(BigDecimal.valueOf(Long.MIN_VALUE), BigDecimal.valueOf(Long.MAX_VALUE))
+            .toLong()
+
+    fun expectedInterest(finalAmount: Long, projectedPrincipal: Long, totalBenefit: Long = 0L): Long =
+        BigDecimal.valueOf(finalAmount)
+            .subtract(BigDecimal.valueOf(projectedPrincipal))
+            .subtract(BigDecimal.valueOf(totalBenefit.coerceAtLeast(0L)))
+            .coerceIn(BigDecimal.ZERO, BigDecimal.valueOf(Long.MAX_VALUE))
+            .toLong()
+
     fun status(savings: Savings, today: LocalDate): SavingsStatus = when {
         savings.type == SavingsType.FIXED_DEPOSIT -> {
             val principal = savings.currentAmount
@@ -74,7 +92,7 @@ object SavingsCalculator {
                 daysToMaturity = daysToMaturity,
                 nextDepositDate = null,
                 isMatured = matured,
-                expectedInterest = (savings.finalAmount - principal).coerceAtLeast(0L),
+                expectedInterest = expectedInterest(savings.finalAmount, principal),
             )
         }
         savings.isOpenEnded -> {
@@ -96,7 +114,7 @@ object SavingsCalculator {
                 daysToMaturity = 0L,
                 nextDepositDate = if (savings.monthlyAmount > 0L) dates.firstOrNull { it.isAfter(today) } else null,
                 isMatured = false,
-                expectedInterest = (savings.finalAmount - principal).coerceAtLeast(0L),
+                expectedInterest = expectedInterest(savings.finalAmount, principal),
             )
         }
         savings.type == SavingsType.FREE_INSTALLMENT && savings.freeDepositMode == FreeDepositMode.DIRECT -> {
@@ -120,7 +138,7 @@ object SavingsCalculator {
                 daysToMaturity = daysToMaturity,
                 nextDepositDate = null,
                 isMatured = matured,
-                expectedInterest = (savings.finalAmount - principal).coerceAtLeast(0L),
+                expectedInterest = expectedInterest(savings.finalAmount, principal),
             )
         }
         else -> {
@@ -136,7 +154,12 @@ object SavingsCalculator {
                     (paid.toDouble() / dates.size).coerceIn(0.0, 1.0)
                 else -> 0.0
             }
-            val principalAtMaturity = principal + savings.monthlyAmount * (dates.size - paid)
+            val principalAtMaturity = projectedPrincipalAtMaturity(principal, dates.size - paid, savings.monthlyAmount)
+            val benefit = if (savings.type == SavingsType.YOUTH_POLICY) {
+                projectedPrincipalAtMaturity(0L, dates.size, savings.monthlyBenefit)
+            } else {
+                0L
+            }
             val showFinalAmount = matured && (savings.type == SavingsType.REGULAR_INSTALLMENT || savings.finalAmount > 0L)
             SavingsStatus(
                 estimatedPrincipal = principal,
@@ -151,7 +174,9 @@ object SavingsCalculator {
                     dates.firstOrNull { it.isAfter(today) }
                 },
                 isMatured = matured,
-                expectedInterest = (savings.finalAmount - principalAtMaturity).coerceAtLeast(0L),
+                expectedInterest = expectedInterest(savings.finalAmount, principalAtMaturity, benefit),
+                principalAtMaturity = principalAtMaturity,
+                totalBenefit = benefit,
             )
         }
     }
@@ -178,7 +203,10 @@ object SavingsCalculator {
         val n = depositCount.toDouble()
         val interest = monthlyAmount * annualRatePercent * n * (n + 1) / 2400.0
         val benefit = monthlyBenefit.coerceAtLeast(0L) * depositCount.coerceAtLeast(0)
-        return monthlyAmount * depositCount + benefit + floor(interest * (1 - taxRate) + 1e-6).toLong()
+        val netWon = if (depositCount in 0..MAX_DEPOSITS) {
+            exactInterest(monthlyAmount, annualRatePercent, depositCount.toLong() * (depositCount + 1L), 2400L, taxRate)
+        } else null
+        return monthlyAmount * depositCount + benefit + (netWon ?: floor(interest * (1 - taxRate) + 1e-6).toLong())
     }
 
     /**
@@ -195,12 +223,25 @@ object SavingsCalculator {
         if (!maturityDate.isAfter(startDate) || principal <= 0L) return principal.coerceAtLeast(0L)
         val rawMonths = (maturityDate.year.toLong() - startDate.year.toLong()) * 12L +
             (maturityDate.monthValue - startDate.monthValue).toLong()
-        val gross = if (rawMonths in 1L..MAX_DEPOSITS.toLong() && startDate.plusMonths(rawMonths) == maturityDate) {
-            principal * annualRatePercent * rawMonths / 1200.0
-        } else {
-            val days = ChronoUnit.DAYS.between(startDate, maturityDate)
-            principal * annualRatePercent * days / 36500.0
-        }
-        return principal + floor(gross * (1 - taxRate) + 1e-6).toLong()
+        val wholeMonths = rawMonths in 1L..MAX_DEPOSITS.toLong() && startDate.plusMonths(rawMonths) == maturityDate
+        val duration = if (wholeMonths) rawMonths else ChronoUnit.DAYS.between(startDate, maturityDate)
+        val divisor = if (wholeMonths) 1200L else 36500L
+        val netWon = exactInterest(principal, annualRatePercent, duration, divisor, taxRate)
+        val gross = principal * annualRatePercent * duration / divisor.toDouble()
+        return principal + (netWon ?: floor(gross * (1 - taxRate) + 1e-6).toLong())
+    }
+
+    // 입력 가능한 금액과 소수 세 자리 이율·세율만 십진수로 계산한다.
+    private fun exactInterest(amount: Long, rate: Double, duration: Long, divisor: Long, taxRate: Double): Long? {
+        if (amount !in 0L..9_999_999_999_999L || rate !in 0.0..999.999 || taxRate !in 0.0..1.0) return null
+        val rateDecimal = BigDecimal.valueOf(rate).stripTrailingZeros()
+        val taxDecimal = BigDecimal.valueOf(taxRate).stripTrailingZeros()
+        if (rateDecimal.scale() > 3 || taxDecimal.scale() > 3) return null
+        val divisorDecimal = BigDecimal.valueOf(divisor)
+        val numerator = BigDecimal.valueOf(amount).multiply(rateDecimal)
+            .multiply(BigDecimal.valueOf(duration)).multiply(BigDecimal.ONE.subtract(taxDecimal))
+            .add(divisorDecimal.movePointLeft(6))
+        return numerator.divide(divisorDecimal, 0, RoundingMode.FLOOR)
+            .min(BigDecimal.valueOf(Long.MAX_VALUE)).toLong()
     }
 }

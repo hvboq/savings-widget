@@ -37,7 +37,7 @@ struct CupertinoWidgetPreviewCard: View {
     private var percent: String { Format.percent(status.progress) }
     private var amountLabel: String { record.widgetAmountLabel }
     private var remainingPeriodText: String {
-        status.isMatured ? "만기 완료" : Format.remainingPeriod(record.today, item.maturityDate)
+        record.remainingPeriodLabel
     }
 
     var body: some View {
@@ -146,7 +146,7 @@ struct CupertinoWidgetPreviewCard: View {
                 }
             } else {
                 GridRow {
-                    metric("만기 금액", Format.won(item.finalAmount))
+                    metric("만기 금액", item.finalAmount > 0 ? Format.won(item.finalAmount) : "미설정")
                     metric("월 납입", Format.compactWon(item.monthlyAmount))
                 }
                 Divider().gridCellUnsizedAxes(.horizontal)
@@ -220,7 +220,7 @@ struct CupertinoWidgetPreviewCard: View {
             detail("연 이율", Format.rate(item.interestRate))
             detail("만기일", Format.fullDate(item.maturityDate))
         } else {
-            detail("만기 금액", Format.won(item.finalAmount))
+            detail("만기 금액", item.finalAmount > 0 ? Format.won(item.finalAmount) : "미설정")
             detail("월 납입", Format.compactWon(item.monthlyAmount))
             detail("연 이율", Format.rate(item.interestRate))
             if let next = status.nextDepositDate {

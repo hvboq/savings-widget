@@ -12,6 +12,7 @@ import com.hvboq.savingswidget.model.SavingsStatus
 import com.hvboq.savingswidget.model.SavingsType
 import com.hvboq.savingswidget.model.TaxType
 import com.hvboq.savingswidget.shouldHandleDeepLinkIntent
+import com.hvboq.savingswidget.widget.WidgetPortfolioSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -48,6 +49,22 @@ class SavingsUiTest {
         assertEquals(listOf("a"), portfolio.visibleEntries(SavingsFilter.Active).map { it.savings.id })
         assertEquals(listOf("b"), portfolio.visibleEntries(SavingsFilter.Matured).map { it.savings.id })
         assertTrue(portfolio.entries.all { SavingsFilter.All.includes(it.status) })
+    }
+
+    @Test fun youthInterestMatchesEditListAndPortfolioWidget() {
+        val day = LocalDate.of(2026, 12, 4)
+        val youth = savings.copy(
+            type = SavingsType.YOUTH_POLICY, startDate = LocalDate.of(2026, 1, 10),
+            maturityDate = LocalDate.of(2027, 1, 10), currentAmountDate = day,
+            currentAmount = 11_000_000, monthlyAmount = 1_000_000,
+            monthlyBenefit = 30_000, finalAmount = 12_660_000,
+        )
+        val status = SavingsCalculator.status(youth, day)
+        assertEquals(12_000_000L, status.principalAtMaturity)
+        assertEquals(360_000L, status.totalBenefit)
+        assertEquals(300_000L, status.expectedInterest)
+        assertEquals(status.expectedInterest, SavingsPortfolio(listOf(youth), day).interest)
+        assertEquals(status.expectedInterest, WidgetPortfolioSnapshot(listOf(youth), day).totalExpectedInterest)
     }
 
     @Test fun countdownCoversTheLastMonthAndEmptyPortfolios() {
@@ -255,9 +272,9 @@ class SavingsUiTest {
         assertNull(safeScheduledPrincipal(3, 0L))
         assertNull(safeScheduledPrincipal(-1, 100_000L))
 
-        assertEquals(300L, projectedPrincipalAtMaturity(200L, 1, 100L))
-        assertEquals(Long.MAX_VALUE, projectedPrincipalAtMaturity(Long.MAX_VALUE - 10L, 10, 1_000_000L))
-        assertEquals(Long.MAX_VALUE, projectedPrincipalAtMaturity(0L, 1200, Long.MAX_VALUE / 2))
+        assertEquals(300L, SavingsCalculator.projectedPrincipalAtMaturity(200L, 1, 100L))
+        assertEquals(Long.MAX_VALUE, SavingsCalculator.projectedPrincipalAtMaturity(Long.MAX_VALUE - 10L, 10, 1_000_000L))
+        assertEquals(Long.MAX_VALUE, SavingsCalculator.projectedPrincipalAtMaturity(0L, 1200, Long.MAX_VALUE / 2))
 
         val expectedEstimate = SavingsCalculator.estimateFinalAmount(100_000L, 4.0, 12)
         assertEquals(expectedEstimate, safeEstimateFinalAmount(100_000L, 4.0, 12))
@@ -519,14 +536,17 @@ class SavingsUiTest {
     }
 
     @Test fun safeExpectedInterestClampsOverflowAndNegativeDifferences() {
-        assertEquals(Long.MAX_VALUE, safeExpectedInterest(1L, Long.MIN_VALUE))
-        assertEquals(Long.MAX_VALUE, safeExpectedInterest(Long.MAX_VALUE, Long.MIN_VALUE))
-        assertEquals(Long.MAX_VALUE, safeExpectedInterest(0L, Long.MIN_VALUE))
-        assertEquals(0L, safeExpectedInterest(100L, 100L))
-        assertEquals(0L, safeExpectedInterest(50L, 100L))
-        assertEquals(0L, safeExpectedInterest(-5L, -1L))
-        assertEquals(300_000L, safeExpectedInterest(12_300_000L, 12_000_000L))
-        assertEquals(Long.MAX_VALUE - 1L, safeExpectedInterest(Long.MAX_VALUE, 1L))
+        assertEquals(Long.MAX_VALUE, SavingsCalculator.expectedInterest(1L, Long.MIN_VALUE))
+        assertEquals(Long.MAX_VALUE, SavingsCalculator.expectedInterest(Long.MAX_VALUE, Long.MIN_VALUE))
+        assertEquals(Long.MAX_VALUE, SavingsCalculator.expectedInterest(0L, Long.MIN_VALUE))
+        assertEquals(0L, SavingsCalculator.expectedInterest(100L, 100L))
+        assertEquals(0L, SavingsCalculator.expectedInterest(50L, 100L))
+        assertEquals(0L, SavingsCalculator.expectedInterest(-5L, -1L))
+        assertEquals(300_000L, SavingsCalculator.expectedInterest(12_300_000L, 12_000_000L))
+        assertEquals(300_000L, SavingsCalculator.expectedInterest(12_660_000L, 12_000_000L, 360_000L))
+        assertEquals(0L, SavingsCalculator.expectedInterest(12_360_000L, 12_000_000L, 360_000L))
+        assertEquals(0L, SavingsCalculator.expectedInterest(12_300_000L, 12_000_000L, 360_000L))
+        assertEquals(Long.MAX_VALUE - 1L, SavingsCalculator.expectedInterest(Long.MAX_VALUE, 1L))
     }
 
     @Test fun deepLinkPreservesNonBmpUnicodeAndRejectsNewlineRate() {

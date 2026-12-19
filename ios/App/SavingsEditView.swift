@@ -166,6 +166,7 @@ enum SavingsPreset: String, CaseIterable, Identifiable, Sendable {
 
 struct SavingsEditView: View {
     private let deletionName: String
+    private let initialHousingHasMaturity: Bool?
     @State private var isExisting: Bool
     let today: CalendarDate
     let onSave: (Savings) -> Void
@@ -338,20 +339,6 @@ struct SavingsEditView: View {
         return exactInt64(exact)
     }
 
-    static func safePrincipalAtMaturity(estimatedPrincipal: Int64, remainingCount: Int, monthlyAmount: Int64) -> Int64 {
-        let clampedRemaining = max(0, remainingCount)
-        let exact = Decimal(estimatedPrincipal) + Decimal(max(0, monthlyAmount)) * Decimal(clampedRemaining)
-        let bounded = min(max(exact, Decimal(Int64.min)), Decimal(Int64.max))
-        return NSDecimalNumber(decimal: bounded).int64Value
-    }
-
-    static func safeExpectedInterest(finalAmount: Int64, projectedPrincipal: Int64) -> Int64 {
-        guard finalAmount > projectedPrincipal else { return 0 }
-        let diff = Decimal(finalAmount) - Decimal(projectedPrincipal)
-        let bounded = min(max(diff, Decimal(0)), Decimal(Int64.max))
-        return NSDecimalNumber(decimal: bounded).int64Value
-    }
-
     private static func rebaseDraftIfNeeded(_ draft: inout Savings, to targetDate: CalendarDate) {
         guard targetDate > draft.currentAmountDate else { return }
         guard let rebased = safeRebasedPrincipal(for: draft, from: draft.currentAmountDate, to: targetDate),
@@ -361,15 +348,9 @@ struct SavingsEditView: View {
     }
 
     static func initialRateText(for rate: Double) -> String {
-        guard rate > 0, rate.isFinite else { return "" }
-        let raw = String(rate)
-        guard var decimal = Decimal(string: raw, locale: Format.us), !decimal.isNaN else {
-            return Format.rateNumber(rate)
-        }
-        var rounded = Decimal()
-        NSDecimalRound(&rounded, &decimal, 3, .plain)
-        guard rounded > 0 else { return "" }
-        return NSDecimalNumber(decimal: rounded).stringValue
+        guard rate > 0 else { return "" }
+        let text = Format.rateNumber(rate)
+        return text == "0" ? "" : text
     }
 
     static func isValidRateInput(_ text: String) -> Bool {
@@ -412,6 +393,7 @@ struct SavingsEditView: View {
         let trimmedName = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
         deletionName = trimmedName.isEmpty ? "적금" : trimmedName
         _isExisting = State(initialValue: existing)
+        initialHousingHasMaturity = existing && item.type == .housing ? item.hasMaturity : nil
         _presetsSkipped = State(initialValue: existing)
         _userEditedTaxType = State(initialValue: existing)
         self.today = today
@@ -448,16 +430,17 @@ struct SavingsEditView: View {
     private func selectType(_ newType: SavingsType) {
         guard draft.type != newType else { return }
         draft.type = newType
-        if !isExisting {
-            if newType == .housing {
-                draft.hasMaturity = false
-            }
-            if newType == .youth && !userEditedTaxType {
-                draft.taxType = .exempt
-            }
-        }
-        if newType != .housing {
+        if newType == .housing {
+            // 기존 주택청약으로 돌아오면 원래 만기 설정을, 새로 고르면 무기한을 기본으로 한다.
+            draft.hasMaturity = initialHousingHasMaturity ?? false
+        } else {
             draft.hasMaturity = true
+        }
+        if draft.hasMaturity && draft.maturityDate <= draft.startDate {
+            draft.maturityDate = draft.startDate.plusMonths(12)
+        }
+        if !isExisting, newType == .youth, !userEditedTaxType {
+            draft.taxType = .exempt
         }
     }
 
@@ -755,36 +738,28 @@ struct SavingsEditView: View {
                 if datesValid {
                     Section(previewDraft.isOpenEnded ? "청약 요약" : "만기 예상") {
                         if draft.type == .deposit {
-                            let safeInterest = Self.safeExpectedInterest(
-                                finalAmount: previewDraft.finalAmount,
-                                projectedPrincipal: status.estimatedPrincipal
-                            )
                             LabeledContent("예치 원금", value: Format.won(status.estimatedPrincipal))
                             LabeledContent(
                                 "남은 기간",
-                                value: status.isMatured ? "만기 완료" : Format.remainingPeriod(today, previewDraft.maturityDate)
+                                value: record.remainingPeriodLabel
                             )
                             LabeledContent(
                                 "예상 세후 이자",
-                                value: previewDraft.finalAmount > 0 ? Format.won(safeInterest) : "만기 금액 입력 전"
+                                value: previewDraft.finalAmount > 0 ? Format.won(status.expectedInterest) : "만기 금액 입력 전"
                             )
                             .foregroundStyle(previewDraft.finalAmount > 0 ? CupertinoPalette.green : CupertinoPalette.secondary)
                             if !insight.milestones.isEmpty {
                                 milestoneSummary(insight.milestones, isOpenEnded: false)
                             }
                         } else if draft.type == .free && draft.freeDepositMode == .direct {
-                            let safeInterest = Self.safeExpectedInterest(
-                                finalAmount: previewDraft.finalAmount,
-                                projectedPrincipal: status.estimatedPrincipal
-                            )
                             LabeledContent("현재 금액", value: Format.won(status.estimatedPrincipal))
                             LabeledContent(
                                 "남은 기간",
-                                value: status.isMatured ? "만기 완료" : Format.remainingPeriod(today, previewDraft.maturityDate)
+                                value: record.remainingPeriodLabel
                             )
                             LabeledContent(
                                 "예상 세후 이자",
-                                value: previewDraft.finalAmount > 0 ? Format.won(safeInterest) : "목표 금액 미설정"
+                                value: previewDraft.finalAmount > 0 ? Format.won(status.expectedInterest) : "목표 금액 미설정"
                             )
                             .foregroundStyle(previewDraft.finalAmount > 0 ? CupertinoPalette.green : CupertinoPalette.secondary)
                             if !insight.milestones.isEmpty {
@@ -800,29 +775,14 @@ struct SavingsEditView: View {
                                 upcomingScheduleSummary(insight, isOpenEnded: true)
                             }
                         } else {
-                            let projectedPrincipal = Self.safePrincipalAtMaturity(
-                                estimatedPrincipal: status.estimatedPrincipal,
-                                remainingCount: status.totalCount - status.paidCount,
-                                monthlyAmount: previewDraft.monthlyAmount
-                            )
-                            let safeInterest = Self.safeExpectedInterest(
-                                finalAmount: previewDraft.finalAmount,
-                                projectedPrincipal: projectedPrincipal
-                            )
                             LabeledContent("총 납입 회차", value: "\(status.totalCount)회")
-                            LabeledContent("예상 납입 원금", value: Format.won(projectedPrincipal))
+                            LabeledContent("예상 납입 원금", value: Format.won(status.principalAtMaturity))
                             if draft.type == .youth && previewDraft.monthlyBenefit > 0 {
-                                let totalBenefit = NSDecimalNumber(
-                                    decimal: min(
-                                        Decimal(previewDraft.monthlyBenefit) * Decimal(status.totalCount),
-                                        Decimal(Int64.max)
-                                    )
-                                ).int64Value
-                                LabeledContent("예상 정부기여금", value: Format.won(totalBenefit))
+                                LabeledContent("예상 정부기여금", value: Format.won(status.totalBenefit))
                             }
                             LabeledContent(
                                 "예상 세후 이자",
-                                value: previewDraft.finalAmount > 0 ? Format.won(safeInterest) : "만기 금액 입력 전"
+                                value: previewDraft.finalAmount > 0 ? Format.won(status.expectedInterest) : "만기 금액 입력 전"
                             )
                             .foregroundStyle(previewDraft.finalAmount > 0 ? CupertinoPalette.green : CupertinoPalette.secondary)
                             if !insight.milestones.isEmpty {
