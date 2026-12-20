@@ -1004,4 +1004,40 @@ class SavingsWidgetContentTest {
             ),
         )
     }
+
+    @Test
+    fun fixedDepositWideLayout_hidesExpectedInterestWhenFinalAmountIsZero() = runGlanceAppWidgetUnitTest {
+        val depositNoFinal = Savings(
+            id = "dep-no-final",
+            name = "정기예금 원금만",
+            startDate = LocalDate.of(2026, 1, 10),
+            maturityDate = LocalDate.of(2027, 1, 10),
+            currentAmount = 10_000_000L,
+            currentAmountDate = LocalDate.of(2026, 1, 10),
+            monthlyAmount = 0L,
+            finalAmount = 0L,
+            interestRate = 3.5,
+            type = SavingsType.FIXED_DEPOSIT,
+        )
+        setAppWidgetSize(DpSize(300.dp, 160.dp))
+        provideComposable { SavingsWidgetContent(depositNoFinal, today) }
+
+        onNode(hasTextEqualTo("만기 금액")).assertExists()
+        onNode(hasTextEqualTo("남은 기간")).assertExists()
+        onNode(hasTextEqualTo("예상 이자")).assertDoesNotExist()
+    }
+
+    @Test
+    fun unicodeWhitespaceName_fallsBackToDefaultLabel() = runGlanceAppWidgetUnitTest {
+        assertEquals("내 적금", widgetDisplayName("\u3000\u00A0"))
+        val record = PortfolioSavingsRecord(
+            savings.copy(name = "\u3000\u00A0"),
+            SavingsCalculator.status(savings, today),
+        )
+        assertEquals("내 적금", record.name)
+
+        setAppWidgetSize(DpSize(160.dp, 160.dp))
+        provideComposable { SavingsWidgetContent(savings.copy(name = "\u3000\u00A0"), today) }
+        onNode(hasTextEqualTo("내 적금")).assertExists()
+    }
 }

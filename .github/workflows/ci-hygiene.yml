@@ -1,0 +1,91 @@
+name: CI Hygiene
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/**"
+      - "android/fastlane/**"
+      - "ios/fastlane/**"
+      - "android/Gemfile*"
+      - "ios/Gemfile*"
+      - "android/scripts/**"
+      - "ios/scripts/**"
+      - "shared/test-vectors/**"
+  pull_request:
+    paths:
+      - ".github/**"
+      - "android/fastlane/**"
+      - "ios/fastlane/**"
+      - "android/Gemfile*"
+      - "ios/Gemfile*"
+      - "android/scripts/**"
+      - "ios/scripts/**"
+      - "shared/test-vectors/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-hygiene-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hygiene:
+    name: Validate workflows, Fastlane & scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: "4.0"
+          bundler-cache: false
+
+      - name: Validate Fastlane Ruby, YAML & test-vector JSON
+        run: |
+          set -euo pipefail
+          for f in \
+            android/fastlane/Appfile \
+            android/fastlane/Fastfile \
+            ios/fastlane/Appfile \
+            ios/fastlane/Fastfile \
+            ios/fastlane/Matchfile; do
+            ruby -c "$f"
+          done
+          ruby -ryaml -e 'Dir[".github/**/*.yml"].sort.each { |f| YAML.load_file(f); puts "OK #{f}" }'
+          python3 -m json.tool shared/test-vectors/savings-parity.json >/dev/null
+
+      - name: Verify Gemfile and Gemfile.lock parity
+        run: |
+          set -euo pipefail
+          cmp -s android/Gemfile ios/Gemfile
+          cmp -s android/Gemfile.lock ios/Gemfile.lock
+
+      - name: Validate shell scripts
+        run: |
+          set -euo pipefail
+          bash -n android/scripts/widget-snapshots.sh ios/scripts/install-ci-xcodegen.sh
+          shellcheck android/scripts/widget-snapshots.sh ios/scripts/install-ci-xcodegen.sh
+
+      - name: Run actionlint
+        run: |
+          set -euo pipefail
+          install_dir="$(mktemp -d "${RUNNER_TEMP:?}/actionlint.XXXXXX")"
+          trap 'rm -rf "$install_dir"' EXIT
+          curl --fail --silent --show-error --location --retry 3 \
+            --proto '=https' --proto-redir '=https' --tlsv1.2 \
+            -o "$install_dir/actionlint.tar.gz" \
+            "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz"
+          (
+            cd "$install_dir"
+            printf '%s\n' '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tar.gz' | sha256sum -c -
+            tar -xzf actionlint.tar.gz actionlint
+          )
+          "$install_dir/actionlint"

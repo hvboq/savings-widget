@@ -353,6 +353,8 @@ platform :ios do
           read_profile_plist_value(widget_profile_path, "Name")
         team_id = non_empty(options[:team_id] || ENV["IOS_TEAM_ID"]) ||
           read_profile_plist_value(app_profile_path, "TeamIdentifier:0")
+        FileUtils.rm_f(app_profile_path)
+        FileUtils.rm_f(widget_profile_path)
 
         configure_target_signing(
           target_name: APP_TARGET,

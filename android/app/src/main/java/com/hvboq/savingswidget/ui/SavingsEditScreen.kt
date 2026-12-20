@@ -206,7 +206,7 @@ internal enum class SavingsPreset(
                 ) ?: nextCurrent
             else -> 0L
         }
-        val trimmedName = current.name.trim()
+        val trimmedName = sanitizeDisplayText(current.name)
         val isDefaultOrPresetName = trimmedName.isEmpty() ||
             trimmedName == "적금" ||
             trimmedName == "내 적금" ||
@@ -258,7 +258,11 @@ internal fun initialRateInput(rate: Double): String {
 internal fun moveStart(start: LocalDate, maturity: LocalDate, newStart: LocalDate): LocalDate {
     // 말일로 보정된 만기일도 같은 개월 수를 유지한다.
     val months = ChronoUnit.MONTHS.between(YearMonth.from(start), YearMonth.from(maturity))
-    return if (months > 0 && start.plusMonths(months) == maturity) newStart.plusMonths(months) else maturity
+    return if (months > 0 && start.plusMonths(months) == maturity) {
+        runCatching { newStart.plusMonths(months) }.getOrDefault(LocalDate.MAX)
+    } else {
+        maturity
+    }
 }
 
 internal fun Savings.canSave(): Boolean {

@@ -8,6 +8,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.charset.StandardCharsets
 import java.time.LocalDate
 import java.util.UUID
 
@@ -608,5 +609,90 @@ class SavingsCalculatorTest {
             LocalDate.of(2026, 6, 10),
         )
         assertEquals(Long.MAX_VALUE, hugeStatus.estimatedPrincipal)
+    }
+
+    @Test
+    fun json_rejectsNegativeMonetaryAmountsAndNonJsonWhitespace() {
+        assertTrue(savings.hasValidMonetaryAmounts())
+        assertTrue(
+            savings.copy(currentAmount = 0L, monthlyAmount = 0L, finalAmount = 0L, monthlyBenefit = 0L)
+                .hasValidMonetaryAmounts(),
+        )
+
+        val negativeItems = listOf(
+            "currentAmount" to savings.copy(currentAmount = -1L),
+            "monthlyAmount" to savings.copy(monthlyAmount = -1L),
+            "finalAmount" to savings.copy(finalAmount = -1L),
+            "monthlyBenefit" to savings.copy(monthlyBenefit = -1L),
+        )
+        for ((field, bad) in negativeItems) {
+            assertFalse("Expected invalid monetary amounts for $field", bad.hasValidMonetaryAmounts())
+            assertTrue(
+                "Expected encode failure for negative $field",
+                runCatching { SavingsJson.encode(listOf(bad)) }.isFailure,
+            )
+        }
+
+        val baseJson = SavingsJson.encode(listOf(savings))
+        val benefitJson = SavingsJson.encode(listOf(savings.copy(monthlyBenefit = 30_000L)))
+        val negativeJsons = listOf(
+            baseJson.replace(""""currentAmount":11000000""", """"currentAmount":-1"""),
+            baseJson.replace(""""monthlyAmount":1000000""", """"monthlyAmount":-1"""),
+            baseJson.replace(""""finalAmount":12300000""", """"finalAmount":-1"""),
+            benefitJson.replace(""""monthlyBenefit":30000""", """"monthlyBenefit":-1"""),
+        )
+        for (raw in negativeJsons) {
+            assertTrue(raw.contains(":-1"))
+            assertNull("Expected decodeOrNull null for $raw", SavingsJson.decodeOrNull(raw))
+            assertTrue(SavingsJson.decode(raw).isEmpty())
+        }
+
+        assertEquals("", sanitizeDisplayText("\u3000\u00A0"))
+        assertEquals("청년 적금", sanitizeDisplayText("\u3000\u00A0청년 적금\u00A0\u3000"))
+
+        assertEquals(emptyList<Savings>(), SavingsJson.decodeOrNull(" \t\r\n "))
+        assertNull(SavingsJson.decodeOrNull("\u00A0"))
+        assertNull(SavingsJson.decodeOrNull("\u3000"))
+        assertNull(SavingsJson.decodeOrNull("\u0085"))
+    }
+
+    @Test
+    fun truncateUtf8Bytes_preservesMultibyteAndSurrogateBoundaries() {
+        assertEquals("", truncateUtf8Bytes("abc", 0))
+        assertEquals("", truncateUtf8Bytes("abc", -5))
+        assertEquals("", truncateUtf8Bytes("", 10))
+        assertEquals("ab", truncateUtf8Bytes("abc", 2))
+        assertEquals("abc", truncateUtf8Bytes("abc", 3))
+
+        // 2바이트 UTF-8 문자 경계
+        assertEquals("é", truncateUtf8Bytes("éé", 3))
+        assertEquals("éé", truncateUtf8Bytes("éé", 4))
+
+        // 3바이트 UTF-8 한글 경계
+        assertEquals("", truncateUtf8Bytes("가나다", 2))
+        assertEquals("가", truncateUtf8Bytes("가나다", 3))
+        assertEquals("가", truncateUtf8Bytes("가나다", 5))
+        assertEquals("가나", truncateUtf8Bytes("가나다", 6))
+        assertEquals("가나다", truncateUtf8Bytes("가나다", 9))
+
+        // 4바이트 UTF-8 서로게이트 페어(이모지) 경계
+        assertEquals("", truncateUtf8Bytes("💰", 3))
+        assertEquals("💰", truncateUtf8Bytes("💰", 4))
+        assertEquals("a", truncateUtf8Bytes("a💰b", 4))
+        assertEquals("a💰", truncateUtf8Bytes("a💰b", 5))
+        assertEquals("a💰b", truncateUtf8Bytes("a💰b", 6))
+
+        // 고립 서로게이트가 포함돼도 결과 문자열에 남지 않는다.
+        val cleaned = truncateUtf8Bytes("a\uD800b\uDC00c", 10)
+        assertEquals("abc", cleaned)
+        assertFalse(containsDisallowedControlOrBidiOrLoneSurrogate(cleaned))
+
+        val mixed = "a가💰나b"
+        for (limit in 0..15) {
+            val cut = truncateUtf8Bytes(mixed, limit)
+            assertTrue(cut.toByteArray(StandardCharsets.UTF_8).size <= limit)
+            assertTrue(mixed.startsWith(cut))
+            assertFalse(containsDisallowedControlOrBidiOrLoneSurrogate(cut))
+        }
     }
 }

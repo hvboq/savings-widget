@@ -1,0 +1,69 @@
+# java-kotlin 분석은 CodeQL의 Kotlin 2.5.0 지원(kotlin-version-too-new 해소) 출시 전까지 유보하며,
+# 현재 Android 정적 점검은 .github/workflows/android.yml의 lintDebug로 수행합니다.
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: actions
+            runner: ubuntu-latest
+            build-mode: none
+          - language: ruby
+            runner: ubuntu-latest
+            build-mode: none
+          - language: swift
+            runner: macos-26
+            build-mode: manual
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install XcodeGen
+        if: matrix.language == 'swift'
+        run: bash ios/scripts/install-ci-xcodegen.sh
+
+      - name: Generate iOS project
+        if: matrix.language == 'swift'
+        run: (cd ios && xcodegen generate)
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+
+      - name: Build iOS for CodeQL
+        if: matrix.language == 'swift'
+        run: (cd ios && xcodebuild build -project SavingsWidget.xcodeproj -scheme SavingsWidget -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO)
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: "/language:${{ matrix.language }}"

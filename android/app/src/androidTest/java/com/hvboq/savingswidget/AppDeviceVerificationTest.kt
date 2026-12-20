@@ -46,6 +46,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.hvboq.savingswidget.data.SavingsRepository
 import com.hvboq.savingswidget.model.Savings
+import com.hvboq.savingswidget.model.SavingsJson
 import com.hvboq.savingswidget.ui.SavingsEditScreen
 import com.hvboq.savingswidget.ui.SavingsFilter
 import com.hvboq.savingswidget.ui.SavingsListScreen
@@ -66,6 +67,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.nio.charset.StandardCharsets
 import java.time.LocalDate
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -282,6 +284,34 @@ class AppDeviceVerificationTest {
             repo.upsert(oversized)
             assertEquals(otherDamaged, testStore.data.first()[key])
             assertEquals(damaged, testStore.data.first()[backupKey])
+
+            // 음수 금액 항목은 upsert에서 무시되어 기존 저장 상태를 변형하지 않아야 한다.
+            testStore.edit { it.clear() }
+            repo.upsert(activeSavings)
+            for (negative in listOf(
+                activeSavings.copy(id = "neg-current", currentAmount = -1L),
+                activeSavings.copy(id = "neg-monthly", monthlyAmount = -1L),
+                activeSavings.copy(id = "neg-final", finalAmount = -1L),
+                activeSavings.copy(id = "neg-benefit", monthlyBenefit = -1L),
+            )) {
+                repo.upsert(negative)
+            }
+            assertEquals(listOf(activeSavings), repo.getAll())
+
+            // 1 MiB를 초과하는 손상 JSON은 UTF-8 경계를 유지하며 1 MiB 이하로 절단해 백업해야 한다.
+            val hugeDamaged = "{" + "가".repeat(400_000) // ~1.2 MiB UTF-8
+            testStore.edit {
+                it.clear()
+                it[key] = hugeDamaged
+            }
+            repo.upsert(activeSavings)
+            assertEquals(listOf(activeSavings), repo.getAll())
+            val truncatedBackup = testStore.data.first()[backupKey]
+            assertNotNull(truncatedBackup)
+            val backupBytes = truncatedBackup!!.toByteArray(StandardCharsets.UTF_8).size
+            assertTrue("백업 크기는 1 MiB 이하여야 합니다: $backupBytes", backupBytes <= SavingsJson.MAX_JSON_UTF8_BYTES)
+            assertTrue("백업 접두어를 유지해야 합니다.", truncatedBackup.startsWith("{가"))
+            assertTrue("원본 접두어를 깨지 않고 절단해야 합니다.", hugeDamaged.startsWith(truncatedBackup))
         } finally {
             testStore.edit { it.clear() }
         }

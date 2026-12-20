@@ -503,6 +503,117 @@
         "expectedInterest": 0,
         "principalAtMaturity": 400000
       }
+    },
+    {
+      "savings": {
+        "id": "deposit-matured-no-goal",
+        "name": "정기예금 만기 목표 미설정",
+        "startDate": "2026-01-10",
+        "maturityDate": "2027-01-10",
+        "currentAmount": 10000000,
+        "currentAmountDate": "2026-01-10",
+        "monthlyAmount": 0,
+        "finalAmount": 0,
+        "interestRate": 3.5,
+        "type": "deposit"
+      },
+      "today": "2027-01-10",
+      "expected": {
+        "estimatedPrincipal": 10000000,
+        "displayAmount": 10000000,
+        "progress": 1.0,
+        "paidCount": 0,
+        "totalCount": 0,
+        "daysToMaturity": 0,
+        "nextDepositDate": null,
+        "isMatured": true,
+        "expectedInterest": 0,
+        "principalAtMaturity": 10000000
+      }
+    },
+    {
+      "savings": {
+        "id": "free-direct-no-goal",
+        "name": "자유적금 직접입력 목표 미설정",
+        "startDate": "2026-01-10",
+        "maturityDate": "2027-01-10",
+        "currentAmount": 1500000,
+        "currentAmountDate": "2026-06-01",
+        "monthlyAmount": 0,
+        "finalAmount": 0,
+        "interestRate": 3.5,
+        "type": "free",
+        "freeDepositMode": "direct"
+      },
+      "today": "2026-07-10",
+      "expected": {
+        "estimatedPrincipal": 1500000,
+        "displayAmount": 1500000,
+        "progress": 0.4958904109589041,
+        "paidCount": 0,
+        "totalCount": 0,
+        "daysToMaturity": 184,
+        "nextDepositDate": null,
+        "isMatured": false,
+        "expectedInterest": 0,
+        "principalAtMaturity": 1500000
+      }
+    },
+    {
+      "savings": {
+        "id": "housing-maturity-zero-monthly",
+        "name": "주택청약 만기있음 월납입 0원",
+        "startDate": "2026-01-10",
+        "maturityDate": "2027-01-10",
+        "currentAmount": 1200000,
+        "currentAmountDate": "2026-01-10",
+        "monthlyAmount": 0,
+        "finalAmount": 2400000,
+        "interestRate": 2.8,
+        "type": "housing",
+        "hasMaturity": true
+      },
+      "today": "2026-04-10",
+      "expected": {
+        "estimatedPrincipal": 1200000,
+        "displayAmount": 1200000,
+        "progress": 0.5,
+        "paidCount": 4,
+        "totalCount": 12,
+        "daysToMaturity": 275,
+        "nextDepositDate": null,
+        "isMatured": false,
+        "expectedInterest": 1200000,
+        "principalAtMaturity": 1200000
+      }
+    },
+    {
+      "savings": {
+        "id": "housing-open-zero-monthly",
+        "name": "주택청약 무기한 월납입 0원",
+        "startDate": "2026-01-10",
+        "maturityDate": "2027-01-10",
+        "currentAmount": 1200000,
+        "currentAmountDate": "2026-01-10",
+        "monthlyAmount": 0,
+        "finalAmount": 0,
+        "interestRate": 2.8,
+        "type": "housing",
+        "hasMaturity": false
+      },
+      "today": "2026-04-10",
+      "expected": {
+        "estimatedPrincipal": 1200000,
+        "displayAmount": 1200000,
+        "progress": 0.0,
+        "paidCount": 4,
+        "totalCount": 4,
+        "daysToMaturity": 0,
+        "nextDepositDate": null,
+        "isMatured": false,
+        "expectedInterest": 0,
+        "principalAtMaturity": 1200000
+      }
     }
   ],
   "estimateFinalAmount": [
@@ -572,6 +683,58 @@
       "depositCount": 1,
       "taxRate": 0,
       "expected": 1199998
+    },
+    {
+      "monthlyAmount": 1000000,
+      "annualRatePercent": -4.5,
+      "depositCount": 12,
+      "expected": 12000000
+    },
+    {
+      "monthlyAmount": -100000,
+      "annualRatePercent": 4.5,
+      "depositCount": 12,
+      "expected": 0
+    },
+    {
+      "monthlyAmount": 1000000,
+      "annualRatePercent": 4.5,
+      "depositCount": 0,
+      "expected": 0
+    },
+    {
+      "monthlyAmount": 0,
+      "annualRatePercent": 4.5,
+      "depositCount": 12,
+      "monthlyBenefit": 30000,
+      "expected": 360000
+    },
+    {
+      "monthlyAmount": 1000000,
+      "annualRatePercent": 4.5,
+      "depositCount": 12,
+      "taxRate": -1.0,
+      "expected": 12292500
+    },
+    {
+      "monthlyAmount": 1000000,
+      "annualRatePercent": 4.5,
+      "depositCount": 12,
+      "taxRate": 2.0,
+      "expected": 12000000
+    },
+    {
+      "monthlyAmount": 9223372036854775807,
+      "annualRatePercent": 4.5,
+      "depositCount": 12,
+      "expected": 9223372036854775807
+    },
+    {
+      "monthlyAmount": 9223372036854775800,
+      "annualRatePercent": 10.0,
+      "depositCount": 1,
+      "taxRate": 0.0,
+      "expected": 9223372036854775807
     }
   ],
   "estimateDepositFinalAmount": [
@@ -638,6 +801,70 @@
       "maturityDate": "2027-01-01",
       "taxRate": 0.095,
       "expected": 16795730
+    },
+    {
+      "principal": 10000000,
+      "annualRatePercent": -3.5,
+      "startDate": "2026-01-10",
+      "maturityDate": "2027-01-10",
+      "taxRate": 0.154,
+      "expected": 10000000
+    },
+    {
+      "principal": -100000,
+      "annualRatePercent": 3.5,
+      "startDate": "2026-01-10",
+      "maturityDate": "2027-01-10",
+      "taxRate": 0.154,
+      "expected": 0
+    },
+    {
+      "principal": 10000000,
+      "annualRatePercent": 3.5,
+      "startDate": "2026-01-10",
+      "maturityDate": "2026-01-10",
+      "taxRate": 0.154,
+      "expected": 10000000
+    },
+    {
+      "principal": 10000000,
+      "annualRatePercent": 3.5,
+      "startDate": "2026-01-10",
+      "maturityDate": "2026-01-09",
+      "taxRate": 0.154,
+      "expected": 10000000
+    },
+    {
+      "principal": 10000000,
+      "annualRatePercent": 3.5,
+      "startDate": "2026-01-10",
+      "maturityDate": "2027-01-10",
+      "taxRate": -1.0,
+      "expected": 10350000
+    },
+    {
+      "principal": 10000000,
+      "annualRatePercent": 3.5,
+      "startDate": "2026-01-10",
+      "maturityDate": "2027-01-10",
+      "taxRate": 2.0,
+      "expected": 10000000
+    },
+    {
+      "principal": 9223372036854775807,
+      "annualRatePercent": 3.5,
+      "startDate": "2026-01-10",
+      "maturityDate": "2027-01-10",
+      "taxRate": 0.154,
+      "expected": 9223372036854775807
+    },
+    {
+      "principal": 9223372036854775797,
+      "annualRatePercent": 10.0,
+      "startDate": "2026-01-10",
+      "maturityDate": "2027-01-10",
+      "taxRate": 0.0,
+      "expected": 9223372036854775807
     }
   ],
   "format": {
@@ -800,6 +1027,31 @@
         "today": "2026-04-11",
         "maturityDate": "2026-04-10",
         "expected": "만기"
+      },
+      {
+        "today": "2026-01-10",
+        "maturityDate": "2027-01-15",
+        "expected": "1년 5일"
+      },
+      {
+        "today": "2026-01-31",
+        "maturityDate": "2026-02-28",
+        "expected": "1개월"
+      },
+      {
+        "today": "2026-01-31",
+        "maturityDate": "2026-03-01",
+        "expected": "1개월 1일"
+      },
+      {
+        "today": "2028-01-31",
+        "maturityDate": "2028-02-29",
+        "expected": "1개월"
+      },
+      {
+        "today": "2024-02-29",
+        "maturityDate": "2025-02-28",
+        "expected": "1년"
       }
     ]
   }

@@ -10,8 +10,10 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.hvboq.savingswidget.model.Savings
 import com.hvboq.savingswidget.model.SavingsJson
+import com.hvboq.savingswidget.model.hasValidMonetaryAmounts
 import com.hvboq.savingswidget.model.isValidSavingsId
 import com.hvboq.savingswidget.model.stripControlAndBidiChars
+import com.hvboq.savingswidget.model.truncateUtf8Bytes
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -36,7 +38,13 @@ class SavingsRepository internal constructor(private val dataStore: DataStore<Pr
     suspend fun getAll(): List<Savings> = savings.first()
 
     suspend fun upsert(item: Savings) {
-        if (!item.interestRate.isFinite() || item.interestRate < 0.0 || !isValidSavingsId(item.id)) return
+        if (!item.interestRate.isFinite() ||
+            item.interestRate < 0.0 ||
+            !item.hasValidMonetaryAmounts() ||
+            !isValidSavingsId(item.id)
+        ) {
+            return
+        }
         val sanitizedItem = item.copy(name = stripControlAndBidiChars(item.name))
         dataStore.edit { prefs ->
             val raw = prefs[KEY]
@@ -45,8 +53,10 @@ class SavingsRepository internal constructor(private val dataStore: DataStore<Pr
             val index = items.indexOfFirst { it.id == sanitizedItem.id }
             if (index >= 0) items[index] = sanitizedItem else items += sanitizedItem
             val encoded = runCatching { SavingsJson.encode(items) }.getOrNull() ?: return@edit
-            // 인코딩이 성공한 뒤에만 읽을 수 없는 기존 데이터를 백업 키로 옮긴다.
-            if (decoded == null && raw != null) prefs[BACKUP_KEY] = raw
+            // 인코딩이 성공한 뒤에만 읽을 수 없는 기존 데이터를 최대 1 MiB까지 백업 키로 옮긴다.
+            if (decoded == null && raw != null) {
+                prefs[BACKUP_KEY] = truncateUtf8Bytes(raw, SavingsJson.MAX_JSON_UTF8_BYTES)
+            }
             prefs[KEY] = encoded
         }
     }

@@ -143,7 +143,7 @@ enum SavingsPreset: String, CaseIterable, Identifiable, Sendable {
         } else {
             nextFinal = 0
         }
-        let trimmedName = current.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedName = Savings.sanitizeDisplayText(current.name)
         let isDefaultOrPresetName = trimmedName.isEmpty ||
             trimmedName == "적금" ||
             trimmedName == "내 적금" ||

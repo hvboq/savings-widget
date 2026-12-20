@@ -99,6 +99,10 @@ struct Savings: Identifiable, Equatable, Codable, Sendable {
 
     var isOpenEnded: Bool { type == .housing && !hasMaturity }
 
+    var hasValidMonetaryAmounts: Bool {
+        currentAmount >= 0 && monthlyAmount >= 0 && finalAmount >= 0 && monthlyBenefit >= 0
+    }
+
     var usesAutoMonthlyAccrual: Bool {
         switch type {
         case .deposit: false
@@ -155,9 +159,18 @@ extension Savings {
         startDate = try values.decode(CalendarDate.self, forKey: .startDate)
         maturityDate = try values.decode(CalendarDate.self, forKey: .maturityDate)
         currentAmount = try values.decode(Int64.self, forKey: .currentAmount)
+        guard currentAmount >= 0 else {
+            throw DecodingError.dataCorruptedError(forKey: .currentAmount, in: values, debugDescription: "Invalid currentAmount")
+        }
         currentAmountDate = try values.decode(CalendarDate.self, forKey: .currentAmountDate)
         monthlyAmount = try values.decode(Int64.self, forKey: .monthlyAmount)
+        guard monthlyAmount >= 0 else {
+            throw DecodingError.dataCorruptedError(forKey: .monthlyAmount, in: values, debugDescription: "Invalid monthlyAmount")
+        }
         finalAmount = try values.decode(Int64.self, forKey: .finalAmount)
+        guard finalAmount >= 0 else {
+            throw DecodingError.dataCorruptedError(forKey: .finalAmount, in: values, debugDescription: "Invalid finalAmount")
+        }
         interestRate = try values.decode(Double.self, forKey: .interestRate)
         guard interestRate.isFinite, interestRate >= 0 else {
             throw DecodingError.dataCorruptedError(forKey: .interestRate, in: values, debugDescription: "Invalid interestRate")
@@ -168,6 +181,9 @@ extension Savings {
         taxType = (try? values.decodeIfPresent(TaxType.self, forKey: .taxType)) ?? .standard
         hasMaturity = try values.decodeIfPresent(Bool.self, forKey: .hasMaturity) ?? true
         monthlyBenefit = try values.decodeIfPresent(Int64.self, forKey: .monthlyBenefit) ?? 0
+        guard monthlyBenefit >= 0 else {
+            throw DecodingError.dataCorruptedError(forKey: .monthlyBenefit, in: values, debugDescription: "Invalid monthlyBenefit")
+        }
     }
 
     func encode(to encoder: Encoder) throws {
@@ -341,9 +357,18 @@ enum SavingsJson {
         return acc
     }
 
+    private static func isJsonWhitespace(_ byte: UInt8) -> Bool {
+        byte == 0x20 || byte == 0x09 || byte == 0x0D || byte == 0x0A
+    }
+
     static func encode(_ items: [Savings]) -> String {
         guard items.count <= maxItemCount,
-              items.allSatisfy({ $0.interestRate.isFinite && $0.interestRate >= 0 && Savings.isValidID($0.id) }),
+              items.allSatisfy({
+                  $0.hasValidMonetaryAmounts &&
+                  $0.interestRate.isFinite &&
+                  $0.interestRate >= 0 &&
+                  Savings.isValidID($0.id)
+              }),
               Set(items.map(\.id)).count == items.count else { return "" }
         let sanitized = items.map { item -> Savings in
             let cleanName = Savings.stripControlAndBidi(item.name)
@@ -361,7 +386,9 @@ enum SavingsJson {
 
     /// 저장값이 없거나 비어 있으면 빈 배열, 읽을 수 없으면 nil을 돌려준다.
     static func decodeOrNil(_ raw: String?) -> [Savings]? {
-        guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        guard let raw else { return [] }
+        // RFC 8259 JSON 공백(SP/HTAB/CR/LF)만으로 빈 문자열을 판정해 비-JSON 공백 문자를 손상으로 거부한다.
+        if raw.utf8.allSatisfy(isJsonWhitespace) { return [] }
         guard raw.utf8.count <= maxPayloadBytes, validateJsonStructure(raw) else { return nil }
         guard let decoded = try? JSONDecoder().decode([DecodedSavings].self, from: Data(raw.utf8)),
               decoded.count <= maxItemCount else { return nil }

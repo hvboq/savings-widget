@@ -56,7 +56,73 @@ internal fun stripControlAndBidiChars(text: String): String {
     return builder.toString()
 }
 
-internal fun sanitizeDisplayText(text: String): String = stripControlAndBidiChars(text).trim()
+internal fun sanitizeDisplayText(text: String): String =
+    stripControlAndBidiChars(text).trim { it.isWhitespace() || Character.isSpaceChar(it) }
+
+/** 멀티바이트 문자·서로게이트 페어를 깨지 않고 최대 [maxBytes] UTF-8 바이트까지만 유지한다. */
+internal fun truncateUtf8Bytes(raw: String, maxBytes: Int): String {
+    if (maxBytes <= 0 || raw.isEmpty()) return ""
+    var usedBytes = 0
+    var index = 0
+    val length = raw.length
+    var hasLoneSurrogate = false
+    while (index < length) {
+        val ch = raw[index]
+        if (Character.isHighSurrogate(ch)) {
+            if (index + 1 < length && Character.isLowSurrogate(raw[index + 1])) {
+                if (usedBytes + 4 > maxBytes) break
+                usedBytes += 4
+                index += 2
+            } else {
+                hasLoneSurrogate = true
+                break
+            }
+        } else if (Character.isLowSurrogate(ch)) {
+            hasLoneSurrogate = true
+            break
+        } else {
+            val byteCount = when {
+                ch.code <= 0x7F -> 1
+                ch.code <= 0x7FF -> 2
+                else -> 3
+            }
+            if (usedBytes + byteCount > maxBytes) break
+            usedBytes += byteCount
+            index += 1
+        }
+    }
+    if (!hasLoneSurrogate) {
+        return if (index == length) raw else raw.substring(0, index)
+    }
+    val builder = StringBuilder(index)
+    builder.append(raw, 0, index)
+    while (index < length) {
+        val ch = raw[index]
+        if (Character.isHighSurrogate(ch)) {
+            if (index + 1 < length && Character.isLowSurrogate(raw[index + 1])) {
+                if (usedBytes + 4 > maxBytes) break
+                usedBytes += 4
+                builder.append(ch).append(raw[index + 1])
+                index += 2
+            } else {
+                index += 1
+            }
+        } else if (Character.isLowSurrogate(ch)) {
+            index += 1
+        } else {
+            val byteCount = when {
+                ch.code <= 0x7F -> 1
+                ch.code <= 0x7FF -> 2
+                else -> 3
+            }
+            if (usedBytes + byteCount > maxBytes) break
+            usedBytes += byteCount
+            builder.append(ch)
+            index += 1
+        }
+    }
+    return builder.toString()
+}
 
 internal fun containsDisallowedControlOrBidiOrLoneSurrogate(text: String): Boolean {
     var i = 0
@@ -169,6 +235,12 @@ data class Savings(
         }
 }
 
+internal fun Savings.hasValidMonetaryAmounts(): Boolean =
+    currentAmount >= 0L &&
+        monthlyAmount >= 0L &&
+        finalAmount >= 0L &&
+        monthlyBenefit >= 0L
+
 object LocalDateSerializer : KSerializer<LocalDate> {
     override val descriptor: SerialDescriptor =
         PrimitiveSerialDescriptor("com.hvboq.savingswidget.LocalDate", PrimitiveKind.STRING)
@@ -190,12 +262,13 @@ object SavingsJson {
     }
     private val listSerializer = ListSerializer(Savings.serializer())
 
+    private fun isJsonWhitespace(c: Char): Boolean = c == ' ' || c == '\t' || c == '\r' || c == '\n'
+
     /** 파싱 전에 JSON 중첩 깊이, 최상위 배열, 괄호 정합성 및 각 적금 객체 내 중복 키를 선형 스캔으로 검증한다. */
     internal fun validateJsonStructure(raw: String, maxDepth: Int = MAX_JSON_NESTING_DEPTH): Boolean {
         var i = 0
         val n = raw.length
-        fun isWs(c: Char): Boolean = c == ' ' || c == '\t' || c == '\r' || c == '\n'
-        while (i < n && isWs(raw[i])) i++
+        while (i < n && isJsonWhitespace(raw[i])) i++
         if (i >= n || raw[i] != '[') return false
 
         val isObjectAtDepth = BooleanArray(maxDepth + 1)
@@ -208,7 +281,7 @@ object SavingsJson {
         while (i < n) {
             val c = raw[i]
             if (finished) {
-                if (!isWs(c)) return false
+                if (!isJsonWhitespace(c)) return false
                 i++
                 continue
             }
@@ -332,7 +405,14 @@ object SavingsJson {
 
     fun encode(items: List<Savings>): String {
         require(items.size <= MAX_SAVINGS_ITEMS) { "Too many savings items" }
-        require(items.all { it.interestRate.isFinite() && it.interestRate >= 0.0 && isValidSavingsId(it.id) }) {
+        require(
+            items.all {
+                it.interestRate.isFinite() &&
+                    it.interestRate >= 0.0 &&
+                    it.hasValidMonetaryAmounts() &&
+                    isValidSavingsId(it.id)
+            },
+        ) {
             "Invalid savings item for encoding"
         }
         require(items.distinctBy { it.id }.size == items.size) { "Duplicate savings id" }
@@ -351,7 +431,7 @@ object SavingsJson {
 
     /** 저장값이 없거나 비어 있으면 빈 목록, 읽을 수 없으면 null을 돌려준다. */
     fun decodeOrNull(raw: String?): List<Savings>? {
-        if (raw.isNullOrBlank()) return emptyList()
+        if (raw == null || raw.all(::isJsonWhitespace)) return emptyList()
         if (raw.toByteArray(StandardCharsets.UTF_8).size > MAX_JSON_UTF8_BYTES) return null
         if (!validateJsonStructure(raw)) return null
         val decoded = runCatching {
@@ -379,7 +459,12 @@ object SavingsJson {
             if (cleanName == withId.name) withId else withId.copy(name = cleanName)
         }
         return resolved.takeIf { items ->
-            items.all { it.interestRate.isFinite() && it.interestRate >= 0.0 && isValidSavingsId(it.id) }
+            items.all {
+                it.interestRate.isFinite() &&
+                    it.interestRate >= 0.0 &&
+                    it.hasValidMonetaryAmounts() &&
+                    isValidSavingsId(it.id)
+            }
         }
     }
 }

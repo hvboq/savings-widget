@@ -1,6 +1,6 @@
 # 적금 위젯 (Savings Widget)
 
-[![Android](https://github.com/vaporlocomotive-dev/savings-widget/actions/workflows/android.yml/badge.svg)](https://github.com/vaporlocomotive-dev/savings-widget/actions/workflows/android.yml) [![iOS](https://github.com/vaporlocomotive-dev/savings-widget/actions/workflows/ios.yml/badge.svg)](https://github.com/vaporlocomotive-dev/savings-widget/actions/workflows/ios.yml)
+[![Android](https://github.com/vaporlocomotive-dev/savings-widget/actions/workflows/android.yml/badge.svg)](https://github.com/vaporlocomotive-dev/savings-widget/actions/workflows/android.yml) [![iOS](https://github.com/vaporlocomotive-dev/savings-widget/actions/workflows/ios.yml/badge.svg)](https://github.com/vaporlocomotive-dev/savings-widget/actions/workflows/ios.yml) [![CI Hygiene](https://github.com/vaporlocomotive-dev/savings-widget/actions/workflows/ci-hygiene.yml/badge.svg)](https://github.com/vaporlocomotive-dev/savings-widget/actions/workflows/ci-hygiene.yml) [![CodeQL](https://github.com/vaporlocomotive-dev/savings-widget/actions/workflows/codeql.yml/badge.svg)](https://github.com/vaporlocomotive-dev/savings-widget/actions/workflows/codeql.yml)
 
 매월 납입하는 적금의 예상 원금, 목표 진행률, 다음 납입일과 만기 D-Day를 앱과 위젯에서 확인할 수 있습니다.
 
@@ -36,8 +36,10 @@ iOS는 iOS 17 이상을 지원하며 Swift 6 및 Observation(`@Observable`)을 �
 
 ```text
 .github/
+├── ISSUE_TEMPLATE/                    # 이슈 폼 (bug_report.yml, feature_request.yml, config.yml)
+├── PULL_REQUEST_TEMPLATE.md           # PR 체크리스트 템플릿
 ├── dependabot.yml                     # 주간 의존성 업데이트 설정 (Actions·Gradle·Bundler)
-└── workflows/                         # android.yml, ios.yml, release.yml
+└── workflows/                         # android.yml, ios.yml, release.yml, ci-hygiene.yml, codeql.yml
 android/
 ├── app/src/main/                      # 앱, 도메인 모델, 단일·포트폴리오 Glance 위젯 및 리소스
 ├── app/src/test/                      # JVM 단위 테스트
@@ -47,6 +49,7 @@ android/
 ├── Gemfile.lock
 ├── gradle/libs.versions.toml
 └── scripts/widget-snapshots.sh
+CONTRIBUTING.md                        # 기여 가이드 (한/영)
 docs/STORE_SUBMISSION.md               # Google Play & App Store 등록 체크리스트
 ios/
 ├── project.yml                        # XcodeGen 명세
@@ -63,7 +66,7 @@ SECURITY.md                            # 보안 취약점 제보 정책 (한/영
 shared/test-vectors/savings-parity.json # Android와 iOS의 공용 골든 패리티 벡터
 ```
 
-두 플랫폼의 패리티 테스트는 같은 JSON에서 납입일, 적금 상태, 예상 만기 금액, 표시 형식의 입력과 기대값을 읽습니다. 계산 규칙과 테스트별 역할은 [AGENTS.md](AGENTS.md)에, 스토어 심사 준비와 제출 절차는 [스토어 등록 가이드](docs/STORE_SUBMISSION.md)와 [개인정보 처리방침](PRIVACY_POLICY.md)에 정리했습니다.
+두 플랫폼의 패리티 테스트는 같은 JSON에서 납입일, 적금 상태, 예상 만기 금액, 표시 형식의 입력과 기대값을 읽습니다. 계산 규칙과 테스트별 역할은 [AGENTS.md](AGENTS.md)에, 스토어 심사 준비와 제출 절차는 [스토어 등록 가이드](docs/STORE_SUBMISSION.md)와 [개인정보 처리방침](PRIVACY_POLICY.md)에, 취약점 제보와 기여 절차는 [보안 정책](SECURITY.md)과 [기여 가이드](CONTRIBUTING.md)에 정리했습니다.
 
 ## 로컬 빌드와 테스트
 
@@ -76,7 +79,7 @@ cd android
 ./gradlew testDebugUnitTest assembleDebug compileDebugAndroidTestKotlin lintDebug
 ```
 
-JVM 단위 테스트 109개를 실행하고 디버그 APK를 `app/build/outputs/apk/debug/`에 생성합니다. 계측 테스트(`WidgetSnapshotTest` 2개, `AppDeviceVerificationTest` 4개)는 위 명령에서 컴파일합니다. 위젯 스냅샷이 필요하면 에뮬레이터나 실기기에서 `./scripts/widget-snapshots.sh build/widget-snapshots`를 실행합니다. 단일·포트폴리오 10개 상태(소형·와이드·한 줄·만기·빈 상태)를 라이트·다크로 렌더링해 PNG 20개를 추출합니다.
+JVM 단위 테스트 115개를 실행하고 디버그 APK를 `app/build/outputs/apk/debug/`에 생성합니다. 계측 테스트(`WidgetSnapshotTest` 2개, `AppDeviceVerificationTest` 4개)는 위 명령에서 컴파일합니다. 위젯 스냅샷이 필요하면 에뮬레이터나 실기기에서 `./scripts/widget-snapshots.sh build/widget-snapshots`를 실행합니다. 단일·포트폴리오 10개 상태(소형·와이드·한 줄·만기·빈 상태)를 라이트·다크로 렌더링해 PNG 20개를 추출합니다.
 
 ### iOS
 
@@ -90,13 +93,15 @@ xcodebuild build -project SavingsWidget.xcodeproj -scheme SavingsWidget -destina
 xcodebuild test -project SavingsWidget.xcodeproj -scheme SavingsWidget -destination "$destination" CODE_SIGNING_ALLOWED=NO
 ```
 
-`SavingsWidget` 스킴은 앱과 위젯 확장을 빌드하고 `SavingsWidgetTests`의 XCTest 107개를 실행합니다.
+`SavingsWidget` 스킴은 앱과 위젯 확장을 빌드하고 `SavingsWidgetTests`의 XCTest 109개를 실행합니다.
 
 ## CI
 
 - **Android** — `main` push 및 PR에서 `android/**`, `shared/**`, Android 워크플로우 파일 변경 시 실행하며 수동 실행도 지원합니다. 단위 테스트 리포트·디버그 APK·린트 리포트를 업로드한 뒤 API 35 에뮬레이터에서 위젯 스냅샷을 생성하고 앱의 저장소·딥링크·화면 렌더링 계측 테스트를 실행합니다. [Android 워크플로우](.github/workflows/android.yml)
 - **iOS** — `main` push 및 PR에서 `ios/**`, `shared/**`, iOS 워크플로우 파일 변경 시 실행하며 수동 실행도 지원합니다. `ios/scripts/install-ci-xcodegen.sh`로 SHA-256 검증된 XcodeGen 2.49.0을 설치해 프로젝트를 생성하고, 사용 가능한 최신 iOS 런타임부터 iPhone을 찾아 UDID로 서명 없이 빌드·테스트합니다. [iOS 워크플로우](.github/workflows/ios.yml)
 - **Fastlane 테스트·빌드·릴리스** — `v*` 태그 push 또는 수동(`workflow_dispatch`) 실행 시 Ruby 4.0 및 `Gemfile.lock` 고정 의존성으로 각 플랫폼의 단위 테스트(Android JVM / iOS XCTest)를 실행한 뒤 Fastlane으로 Android(`android/build/fastlane/`)와 iOS(`ios/build/fastlane/`) 산출물을 빌드하고, 테스트 리포트와 빌드 아티팩트를 업로드합니다. 서명 시크릿이 없으면 미서명 산출물로 폴백하며, `v*` 태그 push 시 GitHub Release를 자동 생성·갱신합니다. [릴리스 워크플로우](.github/workflows/release.yml)
+- **CI Hygiene** — `.github/**`, Fastlane·Gemfile, 셸 스크립트, 공용 테스트 벡터 변경 시 Fastlane Ruby 구문(`ruby -c`), YAML·JSON 유효성, 양 플랫폼 `Gemfile`/`Gemfile.lock` 바이트 일치, `bash -n`·ShellCheck, SHA-256 검증된 `actionlint`를 자동 점검합니다. [CI Hygiene 워크플로우](.github/workflows/ci-hygiene.yml)
+- **CodeQL** — `main` push·PR과 주간 스케줄로 GitHub Actions, Ruby(Fastlane), Swift(iOS) 정적 보안 분석을 수행합니다. [CodeQL 워크플로우](.github/workflows/codeql.yml)
 
 ### Fastlane 로컬 실행
 
@@ -122,6 +127,6 @@ bundle exec fastlane deploy_testflight       # TestFlight 업로드
 | --- | --- | --- |
 | Android 서명 | `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | 릴리스 APK/AAB 서명 (`release.jks` Base64) |
 | Google Play | `GOOGLE_PLAY_JSON_KEY_BASE64` | Play Console 서비스 계정 JSON 키 (Base64) |
-| iOS 수동 서명 | `IOS_CERTIFICATE_BASE64`, `IOS_CERTIFICATE_PASSWORD`, `IOS_APP_PROVISIONING_PROFILE_BASE64`, `IOS_WIDGET_PROVISIONING_PROFILE_BASE64`, `IOS_TEAM_ID` | `.p12` 인증서 및 앱·위젯 프로파일 Base64 (`IOS_APP_PROVISIONING_PROFILE_NAME`, `IOS_WIDGET_PROVISIONING_PROFILE_NAME` 선택) |
+| iOS 수동 서명 | `IOS_CERTIFICATE_BASE64`, `IOS_CERTIFICATE_PASSWORD`, `IOS_APP_PROVISIONING_PROFILE_BASE64`, `IOS_WIDGET_PROVISIONING_PROFILE_BASE64` | `.p12` 인증서 및 앱·위젯 프로파일 Base64 (`IOS_TEAM_ID`는 프로파일 `TeamIdentifier:0`에서 자동 추출 가능, `IOS_APP_PROVISIONING_PROFILE_NAME`·`IOS_WIDGET_PROVISIONING_PROFILE_NAME`과 함께 선택) |
 | iOS Match | `MATCH_GIT_URL`, `MATCH_PASSWORD`, `MATCH_GIT_BASIC_AUTHORIZATION`, `APPLE_ID`, `IOS_TEAM_ID` | Fastlane Match 기반 인증서/프로파일 동기화 |
 | App Store Connect | `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_CONTENT`, `ITC_TEAM_ID` | TestFlight 업로드 및 CI Match API 인증 |

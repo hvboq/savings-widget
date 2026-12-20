@@ -466,4 +466,54 @@ final class SavingsStoreTests: XCTestCase {
         store.reload()
         XCTAssertEqual(store.items, [item])
     }
+
+    @MainActor func testUpsertRejectsNegativeMonetaryAmountsInDefaultsAndFileBackends() throws {
+        let negativeCases: [(String, (inout Savings) -> Void)] = [
+            ("currentAmount", { $0.currentAmount = -1 }),
+            ("monthlyAmount", { $0.monthlyAmount = -1 }),
+            ("finalAmount", { $0.finalAmount = -1 }),
+            ("monthlyBenefit", { $0.monthlyBenefit = -1 })
+        ]
+
+        // UserDefaults 백엔드
+        let defaultsStore = SavingsStore(defaults: defaults)
+        for (label, mutate) in negativeCases {
+            var invalid = item
+            mutate(&invalid)
+            defaultsStore.upsert(invalid)
+            XCTAssertTrue(defaultsStore.items.isEmpty, "defaults initial \(label)")
+            XCTAssertNil(defaults.string(forKey: "savings_json"), "defaults raw \(label)")
+        }
+        defaultsStore.upsert(item)
+        XCTAssertEqual(defaultsStore.items, [item])
+        for (label, mutate) in negativeCases {
+            var invalid = item
+            mutate(&invalid)
+            defaultsStore.upsert(invalid)
+            XCTAssertEqual(defaultsStore.items, [item], "defaults update \(label)")
+            XCTAssertEqual(defaultsStore.getAll(), [item], "defaults persisted \(label)")
+        }
+
+        // 보호 파일 백엔드
+        let root = try makeTempDirectory()
+        let storeDir = root.appendingPathComponent("NegativeGuard", isDirectory: true)
+        let storageURL = storeDir.appendingPathComponent(SavingsStore.storageFileName, isDirectory: false)
+        let fileStore = SavingsStore(storageURL: storageURL)
+        for (label, mutate) in negativeCases {
+            var invalid = item
+            mutate(&invalid)
+            fileStore.upsert(invalid)
+            XCTAssertTrue(fileStore.items.isEmpty, "file initial \(label)")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: storageURL.path), "file not created \(label)")
+        }
+        fileStore.upsert(item)
+        XCTAssertEqual(fileStore.items, [item])
+        for (label, mutate) in negativeCases {
+            var invalid = item
+            mutate(&invalid)
+            fileStore.upsert(invalid)
+            XCTAssertEqual(fileStore.items, [item], "file update \(label)")
+            XCTAssertEqual(SavingsStore.loadAll(storageURL: storageURL), [item], "file persisted \(label)")
+        }
+    }
 }

@@ -137,7 +137,7 @@ final class SavingsStore {
     }
 
     func upsert(_ item: Savings) {
-        guard item.interestRate.isFinite, item.interestRate >= 0, Savings.isValidID(item.id) else { return }
+        guard item.hasValidMonetaryAmounts, item.interestRate.isFinite, item.interestRate >= 0, Savings.isValidID(item.id) else { return }
         var sanitized = item
         sanitized.name = Savings.stripControlAndBidi(item.name)
 
@@ -348,11 +348,7 @@ final class SavingsStore {
                 if let backupData, !writeBackupIfNeeded(data: backupData, storageURL: storageURL, baseRoot: baseRoot) {
                     return
                 }
-                // 대상 파일을 건드리지 않도록 리프 심볼릭 링크 자체만 제거한다.
-                let unlinkResult = storageURL.path.withCString { Darwin.unlink($0) }
-                if unlinkResult != 0 && Darwin.errno != ENOENT {
-                    return
-                }
+                // POSIX rename은 대상 파일을 따라가지 않고 리프 심볼릭 링크 자체를 정규 파일로 원자적 교체한다.
                 guard atomicWriteUnlocked(data: Data(encoded.utf8), to: storageURL, baseRoot: baseRoot) else { return }
                 if case .missing = legacyState {
                     // no-op

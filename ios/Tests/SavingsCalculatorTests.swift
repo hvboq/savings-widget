@@ -622,4 +622,48 @@ final class SavingsCalculatorTests: XCTestCase {
             XCTAssertEqual(SavingsJson.encode([bad]), "", badID)
         }
     }
+
+    func testJsonRejectsNegativeMonetaryAmountsAndNonRfcWhitespace() throws {
+        // 4개 금액 필드가 0일 때는 유효하고, 하나라도 음수면 인코딩·디코딩 모두 거부한다.
+        var zeroAmounts = savings
+        zeroAmounts.currentAmount = 0
+        zeroAmounts.monthlyAmount = 0
+        zeroAmounts.finalAmount = 0
+        zeroAmounts.monthlyBenefit = 0
+        XCTAssertTrue(zeroAmounts.hasValidMonetaryAmounts)
+        XCTAssertEqual(SavingsJson.decodeOrNil(SavingsJson.encode([zeroAmounts])), [zeroAmounts])
+
+        let negativeFields: [(String, (inout Savings) -> Void)] = [
+            ("currentAmount", { $0.currentAmount = -1 }),
+            ("monthlyAmount", { $0.monthlyAmount = -1 }),
+            ("finalAmount", { $0.finalAmount = -1 }),
+            ("monthlyBenefit", { $0.monthlyBenefit = -1 })
+        ]
+        let baseObject = try XCTUnwrap(
+            (JSONSerialization.jsonObject(with: Data(SavingsJson.encode([savings]).utf8)) as? [[String: Any]])?.first
+        )
+        for (field, mutate) in negativeFields {
+            var invalid = savings
+            mutate(&invalid)
+            XCTAssertFalse(invalid.hasValidMonetaryAmounts, field)
+            XCTAssertEqual(SavingsJson.encode([invalid]), "", field)
+
+            var tampered = baseObject
+            tampered[field] = -1
+            let rawData = try JSONSerialization.data(withJSONObject: [tampered])
+            let raw = String(decoding: rawData, as: UTF8.self)
+            XCTAssertNil(SavingsJson.decodeOrNil(raw), field)
+            XCTAssertTrue(SavingsJson.decode(raw).isEmpty, field)
+        }
+
+        // RFC 8259 JSON 공백만 빈 목록으로 허용하고, 비-JSON 공백 문자는 손상(nil)으로 거부한다.
+        XCTAssertEqual(SavingsJson.decodeOrNil(""), [])
+        XCTAssertEqual(SavingsJson.decodeOrNil(" \t\r\n"), [])
+        XCTAssertNil(SavingsJson.decodeOrNil("\u{00A0}"))
+        XCTAssertNil(SavingsJson.decodeOrNil("\u{3000}"))
+        XCTAssertNil(SavingsJson.decodeOrNil("\u{0085}"))
+
+        // 표시 문자열 정규화는 전각·줄바꿈방지 공백을 제거한다.
+        XCTAssertEqual(Savings.sanitizeDisplayText("\u{3000}\u{00A0}"), "")
+    }
 }

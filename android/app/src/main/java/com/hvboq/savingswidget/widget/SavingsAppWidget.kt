@@ -329,7 +329,7 @@ private fun WideContent(
                     )
                     InfoRow("연 이율", Format.rate(savings.interestRate), fontScale)
                     InfoRow("만기일", Format.fullDate(savings.maturityDate), fontScale)
-                    if (size.height >= 156.dp) {
+                    if (size.height >= 156.dp && savings.finalAmount > 0L) {
                         InfoRow("예상 이자", Format.won(status.expectedInterest), fontScale)
                     }
                 }

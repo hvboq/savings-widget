@@ -1,0 +1,40 @@
+name: 기능 제안 / Feature Request
+description: 새로운 기능이나 개선 사항을 제안합니다. (Suggest a new feature or improvement.)
+labels:
+  - enhancement
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 대상 플랫폼 / Target Platform
+      options:
+        - Android & iOS (양 플랫폼 공통)
+        - Android
+        - iOS
+        - CI / 빌드 / 문서
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 해결하려는 문제 / Problem Statement
+      description: 현재 불편한 점이나 어떤 상황에서 필요한 기능인지 알려 주세요. (Describe the problem or use case.)
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 제안 내용 / Proposed Solution
+      description: 원하시는 동작이나 UI/위젯 아이디어를 적어 주세요. (Describe the solution or UX you have in mind.)
+    validations:
+      required: true
+
+  - type: textarea
+    id: impact
+    attributes:
+      label: 패리티 · 위젯 영향 참고 / Parity & Widget Notes (선택)
+      description: 양 플랫폼 계산·포맷 패리티(`shared/test-vectors/savings-parity.json`), 홈/잠금 화면 위젯 크기, 기존 저장 데이터 하위 호환성에 대한 참고 사항이 있다면 적어 주세요.
+    validations:
+      required: false

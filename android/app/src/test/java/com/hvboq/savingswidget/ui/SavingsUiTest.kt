@@ -801,4 +801,25 @@ class SavingsUiTest {
         assertEquals("청년 적금", deletionDisplayName(" \u202E청년\u2066 적금\u200F\u061C\n "))
         assertEquals("적금", deletionDisplayName("\u202E\u2066\u200F\u061C\u0000\u0085"))
     }
+
+    @Test fun moveStartHandlesExtremeDatesWithoutOverflow() {
+        val baseStart = LocalDate.of(2025, 1, 10)
+        val baseMaturity = LocalDate.of(2026, 1, 10)
+        assertEquals(LocalDate.MAX, moveStart(baseStart, baseMaturity, LocalDate.MAX))
+        assertEquals(LocalDate.MAX, moveStart(baseStart, baseMaturity, LocalDate.of(LocalDate.MAX.year, 6, 1)))
+
+        val customMaturity = LocalDate.of(2026, 1, 9)
+        assertEquals(customMaturity, moveStart(baseStart, customMaturity, LocalDate.MAX))
+    }
+
+    @Test fun unicodeWhitespaceNameFallsBackInDeletionAndPreset() {
+        assertEquals("적금", deletionDisplayName("\u3000\u00A0"))
+        assertEquals("적금", deletionDisplayName("\u3000\u202E\u00A0"))
+
+        val appliedBlank = SavingsPreset.HOUSING.applyTo(savings.copy(name = "\u3000\u00A0"))
+        assertEquals("주택청약종합저축", appliedBlank.name)
+
+        val appliedDefaultWithBidi = SavingsPreset.HOUSING.applyTo(savings.copy(name = "\u3000\u202E적금\u00A0"))
+        assertEquals("주택청약종합저축", appliedDefaultWithBidi.name)
+    }
 }

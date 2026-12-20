@@ -191,7 +191,7 @@ jobs:
           if [ "$keystore_count" -eq 4 ]; then
             (
               umask 077
-              printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "${RUNNER_TEMP}/release.jks"
+              printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "${RUNNER_TEMP}/release.jks"
             )
             if [ ! -s "${RUNNER_TEMP}/release.jks" ]; then
               rm -f "${RUNNER_TEMP}/release.jks"
@@ -207,7 +207,7 @@ jobs:
           if [ "$DEPLOY_MODE" = "store" ]; then
             (
               umask 077
-              printf '%s' "$GOOGLE_PLAY_JSON_KEY_BASE64" | tr -d '\r\n ' | base64 -d > "${RUNNER_TEMP}/play-key.json"
+              printf '%s' "$GOOGLE_PLAY_JSON_KEY_BASE64" | tr -d '[:space:]' | base64 -d > "${RUNNER_TEMP}/play-key.json"
             )
             if [ ! -s "${RUNNER_TEMP}/play-key.json" ]; then
               rm -f "${RUNNER_TEMP}/play-key.json"
@@ -385,7 +385,7 @@ jobs:
 
           has_match=false
           if [ -n "${MATCH_GIT_URL:-}" ]; then
-            if [[ ! "$MATCH_GIT_URL" =~ ^https://[^[:space:]@[:cntrl:]]+$ ]]; then
+            if [[ ! "$MATCH_GIT_URL" =~ ^https://[^[:space:]@[:cntrl:]/]+(/[^[:space:][:cntrl:]]*)?$ ]]; then
               echo "::error::MATCH_GIT_URL은 자격 증명이 포함되지 않은 안전한 https:// URL이어야 합니다."
               exit 1
             fi
@@ -422,7 +422,10 @@ jobs:
 
       - name: Clean up temporary signing files
         if: always()
-        run: rm -rf "${TMPDIR:-/tmp}"/savingswidget-signing*
+        run: |
+          tmp_base="${TMPDIR:-/tmp}"
+          tmp_base="${tmp_base%/}"
+          find "$tmp_base" -maxdepth 1 -mindepth 1 -name 'savingswidget-signing*' -exec rm -rf -- {} +
 
       - name: Upload iOS test reports
         if: always()
@@ -487,7 +490,7 @@ jobs:
           if [ "$release_view_status" -eq 0 ]; then
             gh release upload "$TAG_NAME" --clobber --repo "$GITHUB_REPOSITORY" -- "${files[@]}"
           elif [[ "${release_view_output,,}" == *"release not found"* || "${release_view_output,,}" == *"http 404"* || "${release_view_output,,}" == *"404 not found"* ]]; then
-            gh release create "$TAG_NAME" "${files[@]}" --title "$TAG_NAME" --generate-notes --repo "$GITHUB_REPOSITORY"
+            gh release create "$TAG_NAME" --title "$TAG_NAME" --generate-notes --verify-tag --repo "$GITHUB_REPOSITORY" -- "${files[@]}"
           else
             printf '%s\n' "$release_view_output" >&2
             echo "::error::GitHub Release 조회에 실패했습니다 (exit=${release_view_status})."
