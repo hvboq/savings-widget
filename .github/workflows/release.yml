@@ -656,6 +656,7 @@ jobs:
           notes_file="$(mktemp "${RUNNER_TEMP:?}/release-notes.XXXXXX")"
           trap 'rm -f "$notes_file"' EXIT
 
+          # shellcheck disable=SC2016
           {
             printf '## 릴리스 메타데이터\n\n'
             printf -- '- **태그:** `%s`\n' "$tag_name"
@@ -708,6 +709,7 @@ jobs:
           release_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${tag_name}"
           sums_line="$(sha256sum release-assets/SHA256SUMS.txt)"
           sums_sha256="${sums_line%% *}"
+          # shellcheck disable=SC2016
           {
             printf '## GitHub Release 요약\n\n'
             printf '| 항목 | 값 |\n'
