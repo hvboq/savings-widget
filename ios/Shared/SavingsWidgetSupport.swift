@@ -93,9 +93,33 @@ enum SavingsWidgetSupport {
         return interval.end.addingTimeInterval(60)
     }
 
+    private static func percentEncodePathSegment(_ segment: String) -> String {
+        if segment == "." { return "%2E" }
+        if segment == ".." { return "%2E%2E" }
+        var out = ""
+        out.reserveCapacity(segment.utf8.count)
+        for byte in segment.utf8 {
+            let isUnreserved =
+                (0x41...0x5A).contains(byte) ||
+                (0x61...0x7A).contains(byte) ||
+                (0x30...0x39).contains(byte) ||
+                byte == 0x2D ||
+                byte == 0x2E ||
+                byte == 0x5F ||
+                byte == 0x7E
+            if isUnreserved {
+                out.append(Character(UnicodeScalar(byte)))
+            } else {
+                out.append(String(format: "%%%02X", byte))
+            }
+        }
+        return out
+    }
+
     static func widgetURL(for savingsID: String?) -> URL {
         guard let savingsID, Savings.isValidID(savingsID) else { return URL(string: "savingswidget://add")! }
-        return URL(string: "savingswidget://savings")!.appending(component: savingsID, directoryHint: .notDirectory)
+        let encoded = percentEncodePathSegment(savingsID)
+        return URL(string: "savingswidget://savings/\(encoded)") ?? URL(string: "savingswidget://add")!
     }
 
     static func inlineSummary(for record: WidgetSavingsRecord?) -> String {

@@ -122,7 +122,7 @@ class SavingsWidgetConfigActivity : ComponentActivity() {
             null
         }
         val glanceId = if (isValidWidgetConfigRequest(intent?.action, appWidgetId, provider, expectedProvider)) {
-            runCatching { GlanceAppWidgetManager(this).getGlanceIdBy(intent) }.getOrNull()
+            runCatching { GlanceAppWidgetManager(this).getGlanceIdBy(appWidgetId) }.getOrNull()
         } else {
             null
         }
@@ -192,7 +192,10 @@ class SavingsWidgetConfigActivity : ComponentActivity() {
                 MidnightRefreshWorker.schedule(this@SavingsWidgetConfigActivity)
                 setResult(RESULT_OK, resultIntent)
                 if (openApp) {
-                    startActivity(widgetDeepLinkIntent(this@SavingsWidgetConfigActivity, savingsDeepLinkUri(null)))
+                    try {
+                        startActivity(widgetDeepLinkIntent(this@SavingsWidgetConfigActivity, savingsDeepLinkUri(null)))
+                    } catch (_: Exception) {
+                    }
                 }
                 finish()
             } catch (e: CancellationException) {

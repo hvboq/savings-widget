@@ -517,6 +517,51 @@ class SavingsCalculatorTest {
     }
 
     @Test
+    fun json_rejectsLoneSurrogatesAndAllowsValidSurrogatePairs() {
+        val baseSingle = SavingsJson.encode(listOf(savings)).removePrefix("[").removeSuffix("]")
+        val rawHigh = 0xD800.toChar().toString()
+        val rawLow = 0xDC00.toChar().toString()
+
+        // JSON 문자열 값과 키의 고립 이스케이프·raw 서로게이트를 모두 거부한다.
+        val badTokens = listOf(
+            "\\uD800",
+            "\\uDC00",
+            "\\uD800x",
+            "\\uD800\\u0041",
+            "\\uD83D\\u0041",
+            rawHigh,
+            rawLow,
+            "${rawHigh}x",
+        )
+        for (bad in badTokens) {
+            val badValue = "[" + baseSingle.replace(""""name":"청년 적금"""", """"name":"청년 $bad 적금"""") + "]"
+            assertFalse("Expected value rejected for '$bad'", SavingsJson.validateJsonStructure(badValue))
+            assertNull("Expected decodeOrNull null for value '$bad'", SavingsJson.decodeOrNull(badValue))
+
+            val badKey = "[" + baseSingle.removeSuffix("}") + ""","$bad":1}]"""
+            assertFalse("Expected key rejected for '$bad'", SavingsJson.validateJsonStructure(badKey))
+            assertNull("Expected decodeOrNull null for key '$bad'", SavingsJson.decodeOrNull(badKey))
+        }
+
+        // 정상 서로게이트 페어(이스케이프 \uD83D\uDCB0, raw 💰)는 값과 키 모두 허용하고 중복 키로 인식한다.
+        val escapedEmojiValue = "[" + baseSingle.replace(""""name":"청년 적금"""", """"name":"청년 적금\uD83D\uDCB0"""") + "]"
+        assertTrue(SavingsJson.validateJsonStructure(escapedEmojiValue))
+        assertEquals("청년 적금💰", SavingsJson.decodeOrNull(escapedEmojiValue)!!.single().name)
+
+        val rawEmojiValue = "[" + baseSingle.replace(""""name":"청년 적금"""", """"name":"청년 적금💰"""") + "]"
+        assertTrue(SavingsJson.validateJsonStructure(rawEmojiValue))
+        assertEquals("청년 적금💰", SavingsJson.decodeOrNull(rawEmojiValue)!!.single().name)
+
+        val escapedEmojiKey = "[" + baseSingle.removeSuffix("}") + ""","\uD83D\uDCB0":1}]"""
+        assertTrue(SavingsJson.validateJsonStructure(escapedEmojiKey))
+        assertEquals(listOf(savings), SavingsJson.decodeOrNull(escapedEmojiKey))
+
+        val duplicateEmojiKey = "[" + baseSingle.removeSuffix("}") + ""","\uD83D\uDCB0":1,"💰":2}]"""
+        assertFalse(SavingsJson.validateJsonStructure(duplicateEmojiKey))
+        assertNull(SavingsJson.decodeOrNull(duplicateEmojiKey))
+    }
+
+    @Test
     fun arithmetic_saturatesAndHandlesNonFiniteRatesAndExtremeDates() {
         assertEquals(0L, SavingsCalculator.estimateFinalAmount(0L, 4.0, 12))
         assertEquals(0L, SavingsCalculator.estimateFinalAmount(-100_000L, 4.5, 12))

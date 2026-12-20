@@ -3,7 +3,6 @@ package com.hvboq.savingswidget.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
-import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
@@ -40,10 +39,14 @@ class SavingsRepository internal constructor(private val dataStore: DataStore<Pr
         if (!item.interestRate.isFinite() || item.interestRate < 0.0 || !isValidSavingsId(item.id)) return
         val sanitizedItem = item.copy(name = stripControlAndBidiChars(item.name))
         dataStore.edit { prefs ->
-            val items = prefs.readForWrite().toMutableList()
+            val raw = prefs[KEY]
+            val decoded = SavingsJson.decodeOrNull(raw)
+            val items = (decoded ?: emptyList()).toMutableList()
             val index = items.indexOfFirst { it.id == sanitizedItem.id }
             if (index >= 0) items[index] = sanitizedItem else items += sanitizedItem
             val encoded = runCatching { SavingsJson.encode(items) }.getOrNull() ?: return@edit
+            // 인코딩이 성공한 뒤에만 읽을 수 없는 기존 데이터를 백업 키로 옮긴다.
+            if (decoded == null && raw != null) prefs[BACKUP_KEY] = raw
             prefs[KEY] = encoded
         }
     }
@@ -56,15 +59,6 @@ class SavingsRepository internal constructor(private val dataStore: DataStore<Pr
             if (filtered.size == items.size) return@edit
             val encoded = runCatching { SavingsJson.encode(filtered) }.getOrNull() ?: return@edit
             prefs[KEY] = encoded
-        }
-    }
-
-    /** 읽을 수 없는 기존 데이터는 덮어쓰기 전에 백업 키로 옮겨 복구할 수 있게 둔다. */
-    private fun MutablePreferences.readForWrite(): List<Savings> {
-        val raw = this[KEY]
-        return SavingsJson.decodeOrNull(raw) ?: run {
-            if (raw != null) this[BACKUP_KEY] = raw
-            emptyList()
         }
     }
 

@@ -479,8 +479,17 @@ jobs:
             exit 1
           fi
 
-          if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
-          else
+          set +e
+          release_view_output="$(gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" 2>&1)"
+          release_view_status=$?
+          set -e
+
+          if [ "$release_view_status" -eq 0 ]; then
+            gh release upload "$TAG_NAME" --clobber --repo "$GITHUB_REPOSITORY" -- "${files[@]}"
+          elif [[ "${release_view_output,,}" == *"release not found"* || "${release_view_output,,}" == *"http 404"* || "${release_view_output,,}" == *"404 not found"* ]]; then
             gh release create "$TAG_NAME" "${files[@]}" --title "$TAG_NAME" --generate-notes --repo "$GITHUB_REPOSITORY"
+          else
+            printf '%s\n' "$release_view_output" >&2
+            echo "::error::GitHub Release 조회에 실패했습니다 (exit=${release_view_status})."
+            exit 1
           fi

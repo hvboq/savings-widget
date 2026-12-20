@@ -1,3 +1,4 @@
+import Darwin
 import XCTest
 @testable import SavingsWidget
 
@@ -217,5 +218,252 @@ final class SavingsStoreTests: XCTestCase {
         store.upsert(item)
         XCTAssertEqual(store.getAll(), [item])
         XCTAssertEqual(defaults.string(forKey: SavingsStore.backupKey), nestingBomb)
+    }
+
+    // MARK: - Protected File Backend Tests
+
+    private func makeTempDirectory() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SavingsStoreFileTests-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock {
+            Self.restorePermissionsRecursively(at: dir)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        return dir
+    }
+
+    private static func restorePermissionsRecursively(at root: URL) {
+        _ = root.path.withCString { Darwin.chmod($0, 0o700) }
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+            options: []
+        ) else { return }
+        for entry in entries {
+            var st = stat()
+            guard entry.path.withCString({ Darwin.lstat($0, &st) }) == 0 else { continue }
+            let type = st.st_mode & S_IFMT
+            if type == S_IFLNK { continue }
+            if type == S_IFDIR {
+                restorePermissionsRecursively(at: entry)
+            } else if type == S_IFREG {
+                _ = entry.path.withCString { Darwin.chmod($0, 0o600) }
+            }
+        }
+    }
+
+    private func posixPermissions(at url: URL) throws -> mode_t {
+        var st = stat()
+        XCTAssertEqual(url.path.withCString { Darwin.lstat($0, &st) }, 0, "lstat failed for \(url.path)")
+        return st.st_mode & 0o777
+    }
+
+    @MainActor func testFileStoreMigratesValidLegacyOnceAndSetsProtectionFlags() throws {
+        let root = try makeTempDirectory()
+        let storeDir = root.appendingPathComponent("SavingsWidget", isDirectory: true)
+        let storageURL = storeDir.appendingPathComponent(SavingsStore.storageFileName, isDirectory: false)
+        let legacySuite = "SavingsStoreLegacy." + UUID().uuidString
+        let legacy = try XCTUnwrap(UserDefaults(suiteName: legacySuite))
+        defer { legacy.removePersistentDomain(forName: legacySuite) }
+
+        let encoded = SavingsJson.encode([item])
+        legacy.set(encoded, forKey: "savings_json")
+
+        // 읽기 전용 loadAll은 레거시 데이터를 읽지만 파일 생성이나 레거시 삭제는 하지 않는다.
+        XCTAssertEqual(SavingsStore.loadAll(storageURL: storageURL, legacyDefaults: legacy), [item])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: storageURL.path))
+        XCTAssertEqual(legacy.string(forKey: "savings_json"), encoded)
+
+        // 앱 시작(init) 시 1회 마이그레이션하고 레거시 키를 제거한다.
+        let store = SavingsStore(storageURL: storageURL, legacyDefaults: legacy)
+        XCTAssertEqual(store.items, [item])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: storageURL.path))
+        XCTAssertNil(legacy.object(forKey: "savings_json"))
+
+        // 권한(0o700/0o600)과 백업 제외 속성을 검증한다.
+        XCTAssertEqual(try posixPermissions(at: storeDir), 0o700)
+        XCTAssertEqual(try posixPermissions(at: storageURL), 0o600)
+        let dirValues = try storeDir.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        let fileValues = try storageURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(dirValues.isExcludedFromBackup, true)
+        XCTAssertEqual(fileValues.isExcludedFromBackup, true)
+
+        // reload()로 파일 변경을 최신 상태로 반영한다.
+        var updated = item
+        updated.name = "외부 수정"
+        try Data(SavingsJson.encode([updated]).utf8).write(to: storageURL)
+        store.reload()
+        XCTAssertEqual(store.items, [updated])
+    }
+
+    @MainActor func testFileStorePreservesCorruptAndNonStringLegacyUntilUpsert() throws {
+        let root = try makeTempDirectory()
+        let storeDir = root.appendingPathComponent("SavingsWidget", isDirectory: true)
+        let storageURL = storeDir.appendingPathComponent(SavingsStore.storageFileName, isDirectory: false)
+        let backupURL = storeDir.appendingPathComponent(SavingsStore.backupFileName, isDirectory: false)
+        let legacySuite = "SavingsStoreCorruptLegacy." + UUID().uuidString
+        let legacy = try XCTUnwrap(UserDefaults(suiteName: legacySuite))
+        defer { legacy.removePersistentDomain(forName: legacySuite) }
+
+        // 손상 문자열 레거시 데이터
+        legacy.set("{corrupt-legacy", forKey: "savings_json")
+        XCTAssertEqual(SavingsStore.loadAll(storageURL: storageURL, legacyDefaults: legacy), [])
+        let store = SavingsStore(storageURL: storageURL, legacyDefaults: legacy)
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertEqual(legacy.string(forKey: "savings_json"), "{corrupt-legacy")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: storageURL.path))
+
+        store.delete(id: item.id)
+        XCTAssertEqual(legacy.string(forKey: "savings_json"), "{corrupt-legacy")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: storageURL.path))
+
+        store.upsert(item)
+        XCTAssertEqual(store.items, [item])
+        XCTAssertEqual(try String(contentsOf: backupURL, encoding: .utf8), "{corrupt-legacy")
+        XCTAssertEqual(try posixPermissions(at: backupURL), 0o600)
+        XCTAssertNil(legacy.object(forKey: "savings_json"))
+        XCTAssertNil(legacy.object(forKey: SavingsStore.backupKey))
+
+        // 비문자열(Data) 레거시 데이터
+        let rawDir = root.appendingPathComponent("NonStringStore", isDirectory: true)
+        let rawStorageURL = rawDir.appendingPathComponent(SavingsStore.storageFileName, isDirectory: false)
+        let rawBackupURL = rawDir.appendingPathComponent(SavingsStore.backupFileName, isDirectory: false)
+        let rawBytes = Data([0xDE, 0xAD, 0xBE, 0xEF])
+        legacy.set(rawBytes, forKey: "savings_json")
+
+        let nonStringStore = SavingsStore(storageURL: rawStorageURL, legacyDefaults: legacy)
+        XCTAssertTrue(nonStringStore.items.isEmpty)
+        XCTAssertEqual(legacy.data(forKey: "savings_json"), rawBytes)
+        nonStringStore.delete(id: item.id)
+        XCTAssertEqual(legacy.data(forKey: "savings_json"), rawBytes)
+
+        nonStringStore.upsert(item)
+        XCTAssertEqual(nonStringStore.items, [item])
+        XCTAssertEqual(try Data(contentsOf: rawBackupURL), rawBytes)
+        XCTAssertNil(legacy.object(forKey: "savings_json"))
+    }
+
+    @MainActor func testFileStorePreservesCorruptInvalidUTF8AndOversizedFilesOnReadAndDelete() throws {
+        let root = try makeTempDirectory()
+        let cases: [(String, Data, Data)] = [
+            ("corrupt-json", Data("{damaged".utf8), Data("{damaged".utf8)),
+            ("invalid-utf8", Data([0xFF, 0xFE, 0x80, 0x00]), Data([0xFF, 0xFE, 0x80, 0x00])),
+            (
+                "oversized",
+                Data(repeating: 0x41, count: SavingsJson.maxPayloadBytes + 128),
+                Data(repeating: 0x41, count: SavingsJson.maxPayloadBytes)
+            )
+        ]
+
+        for (label, payload, expectedBackup) in cases {
+            let storeDir = root.appendingPathComponent(label, isDirectory: true)
+            try FileManager.default.createDirectory(at: storeDir, withIntermediateDirectories: true)
+            let storageURL = storeDir.appendingPathComponent(SavingsStore.storageFileName, isDirectory: false)
+            let backupURL = storeDir.appendingPathComponent(SavingsStore.backupFileName, isDirectory: false)
+            try payload.write(to: storageURL)
+
+            XCTAssertEqual(SavingsStore.loadAll(storageURL: storageURL), [], label)
+            let store = SavingsStore(storageURL: storageURL)
+            XCTAssertTrue(store.items.isEmpty, label)
+            XCTAssertEqual(try Data(contentsOf: storageURL), payload, label)
+
+            store.delete(id: item.id)
+            XCTAssertEqual(try Data(contentsOf: storageURL), payload, label)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: backupURL.path), label)
+
+            store.upsert(item)
+            XCTAssertEqual(store.items, [item], label)
+            XCTAssertEqual(SavingsStore.loadAll(storageURL: storageURL), [item], label)
+            XCTAssertEqual(try Data(contentsOf: backupURL), expectedBackup, label)
+            XCTAssertEqual(try posixPermissions(at: backupURL), 0o600, label)
+            XCTAssertEqual(try backupURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true, label)
+        }
+    }
+
+    @MainActor func testFileStoreRejectsDirectorySymlinkAndUnlinksLeafSymlinkSafely() throws {
+        let root = try makeTempDirectory()
+        let outsideDir = root.appendingPathComponent("outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+        let outsideSentinel = outsideDir.appendingPathComponent("sentinel.json", isDirectory: false)
+        let sentinelData = Data(SavingsJson.encode([item]).utf8)
+        try sentinelData.write(to: outsideSentinel)
+
+        // 리프 심볼릭 링크: 읽기/삭제 시 외부 파일과 링크를 보존하고, upsert 시 링크만 제거한다.
+        let leafDir = root.appendingPathComponent("leafDir", isDirectory: true)
+        try FileManager.default.createDirectory(at: leafDir, withIntermediateDirectories: true)
+        let leafStorageURL = leafDir.appendingPathComponent(SavingsStore.storageFileName, isDirectory: false)
+        try FileManager.default.createSymbolicLink(at: leafStorageURL, withDestinationURL: outsideSentinel)
+
+        XCTAssertEqual(SavingsStore.loadAll(storageURL: leafStorageURL), [])
+        let leafStore = SavingsStore(storageURL: leafStorageURL)
+        XCTAssertTrue(leafStore.items.isEmpty)
+        leafStore.delete(id: item.id)
+        XCTAssertEqual(try Data(contentsOf: outsideSentinel), sentinelData)
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: leafStorageURL.path), outsideSentinel.path)
+
+        var replacement = item
+        replacement.id = "leaf-replacement"
+        leafStore.upsert(replacement)
+        XCTAssertEqual(leafStore.items, [replacement])
+        XCTAssertEqual(try Data(contentsOf: outsideSentinel), sentinelData)
+        var leafStat = stat()
+        XCTAssertEqual(leafStorageURL.path.withCString { Darwin.lstat($0, &leafStat) }, 0)
+        XCTAssertEqual(leafStat.st_mode & S_IFMT, S_IFREG)
+
+        // 디렉터리 심볼릭 링크: 읽기/삭제/쓰기 모두 차단하고 외부 대상 파일을 건드리지 않는다.
+        let outsideStoreFile = outsideDir.appendingPathComponent(SavingsStore.storageFileName, isDirectory: false)
+        try sentinelData.write(to: outsideStoreFile)
+        let linkDir = root.appendingPathComponent("linkedDir", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: linkDir, withDestinationURL: outsideDir)
+        let dirLinkedURL = linkDir.appendingPathComponent(SavingsStore.storageFileName, isDirectory: false)
+
+        XCTAssertEqual(SavingsStore.loadAll(storageURL: dirLinkedURL), [])
+        let dirLinkStore = SavingsStore(storageURL: dirLinkedURL)
+        dirLinkStore.delete(id: item.id)
+        dirLinkStore.upsert(replacement)
+        XCTAssertTrue(dirLinkStore.items.isEmpty)
+        XCTAssertEqual(try Data(contentsOf: outsideStoreFile), sentinelData)
+        var dirStat = stat()
+        XCTAssertEqual(linkDir.path.withCString { Darwin.lstat($0, &dirStat) }, 0)
+        XCTAssertEqual(dirStat.st_mode & S_IFMT, S_IFLNK)
+    }
+
+    @MainActor func testFileStorePreservesDataWhenFileOrDirectoryIsTemporarilyUnavailable() throws {
+        // root(UID 0) 환경에서는 0o000 권한이 EACCES를 유발하지 않으므로 건너뛴다.
+        try XCTSkipIf(Darwin.geteuid() == 0, "BFU 권한 시뮬레이션은 비루트 사용자에서 실행해야 합니다.")
+
+        let root = try makeTempDirectory()
+        let storeDir = root.appendingPathComponent("SavingsWidget", isDirectory: true)
+        let storageURL = storeDir.appendingPathComponent(SavingsStore.storageFileName, isDirectory: false)
+        let store = SavingsStore(storageURL: storageURL)
+        store.upsert(item)
+        XCTAssertEqual(store.items, [item])
+
+        var second = item
+        second.id = "second"
+
+        // 파일 0o000 상태
+        XCTAssertEqual(storageURL.path.withCString { Darwin.chmod($0, 0o000) }, 0)
+        defer {
+            _ = storeDir.path.withCString { Darwin.chmod($0, 0o700) }
+            _ = storageURL.path.withCString { Darwin.chmod($0, 0o600) }
+        }
+        XCTAssertEqual(SavingsStore.loadAll(storageURL: storageURL), [])
+        store.delete(id: item.id)
+        store.upsert(second)
+        XCTAssertEqual(store.items, [item])
+        XCTAssertEqual(storageURL.path.withCString { Darwin.chmod($0, 0o600) }, 0)
+        XCTAssertEqual(SavingsStore.loadAll(storageURL: storageURL), [item])
+
+        // 부모 디렉터리 0o000 상태
+        XCTAssertEqual(storeDir.path.withCString { Darwin.chmod($0, 0o000) }, 0)
+        XCTAssertEqual(SavingsStore.loadAll(storageURL: storageURL), [])
+        store.delete(id: item.id)
+        store.upsert(second)
+        XCTAssertEqual(store.items, [item])
+        XCTAssertEqual(storeDir.path.withCString { Darwin.chmod($0, 0o700) }, 0)
+        store.reload()
+        XCTAssertEqual(store.items, [item])
     }
 }

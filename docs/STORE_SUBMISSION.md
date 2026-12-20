@@ -54,7 +54,8 @@
 - **Xcode / SDK / Swift**: Xcode `27+`, 최소 지원 버전 `iOS 17.0`, `SWIFT_VERSION = 6.0`, `@Observable` `SavingsStore`
 - **Privacy Manifest (`ITMS-91053` 대응)**:
   - 앱 번들([ios/App/PrivacyInfo.xcprivacy](../ios/App/PrivacyInfo.xcprivacy)) 및 위젯 확장 번들([ios/Widget/PrivacyInfo.xcprivacy](../ios/Widget/PrivacyInfo.xcprivacy)) 모두 포함
-  - `NSPrivacyTracking = false`, `NSPrivacyCollectedDataTypes = []`, `NSPrivacyAccessedAPICategoryUserDefaults` 사유 **`1C8F.1`**(App Group 공유) 및 **`CA92.1`**(앱 전용) 선언
+  - `NSPrivacyTracking = false`, `NSPrivacyCollectedDataTypes = []`, `NSPrivacyAccessedAPICategoryUserDefaults` 사유 **`1C8F.1`**(구버전 App Group `UserDefaults` 마이그레이션) 및 **`CA92.1`**(미서명 환경 폴백) 선언
+  - 기본 저장소는 App Group 컨테이너(`group.com.hvboq.savingswidget`) 내 백업 제외 보호 파일(`isExcludedFromBackup`, `completeFileProtectionUntilFirstUserAuthentication`)을 사용합니다.
 - **Info.plist 필수 키**([ios/project.yml](../ios/project.yml)):
   - `ITSAppUsesNonExemptEncryption = false` (수출 규정 면제)
   - `LSApplicationCategoryType = public.app-category.finance` (금융 카테고리)

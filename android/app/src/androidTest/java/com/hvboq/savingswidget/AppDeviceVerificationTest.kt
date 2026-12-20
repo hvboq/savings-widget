@@ -254,6 +254,10 @@ class AppDeviceVerificationTest {
         val key = stringPreferencesKey("savings_json")
         val backupKey = stringPreferencesKey("savings_json_unreadable_backup")
         val damaged = "{damaged"
+        val oversized = activeSavings.copy(
+            id = "oversized-save",
+            name = "가".repeat(400_000), // UTF-8 1 MiB 초과 -> SavingsJson.encode 실패
+        )
         try {
             testStore.edit {
                 it.clear()
@@ -261,8 +265,22 @@ class AppDeviceVerificationTest {
             }
             repo.delete(activeSavings.id)
             assertEquals(damaged, testStore.data.first()[key])
+            assertNull(testStore.data.first()[backupKey])
+
+            // 인코딩 실패 시 기존 손상 데이터와 백업 키가 변형되지 않아야 한다.
+            repo.upsert(oversized)
+            assertEquals(damaged, testStore.data.first()[key])
+            assertNull(testStore.data.first()[backupKey])
+
             repo.upsert(activeSavings)
             assertEquals(listOf(activeSavings), repo.getAll())
+            assertEquals(damaged, testStore.data.first()[backupKey])
+
+            // 백업이 이미 존재하는 상태에서 다시 인코딩 실패해도 기존 백업을 덮어쓰지 않아야 한다.
+            val otherDamaged = "{other-damaged"
+            testStore.edit { it[key] = otherDamaged }
+            repo.upsert(oversized)
+            assertEquals(otherDamaged, testStore.data.first()[key])
             assertEquals(damaged, testStore.data.first()[backupKey])
         } finally {
             testStore.edit { it.clear() }

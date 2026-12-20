@@ -37,6 +37,7 @@ internal fun isAllowedWidgetBroadcastAction(
             (includeSystemRefresh && action in SavingsWidgetReceiver.SYSTEM_REFRESH_ACTIONS)
         )
 
+internal const val MAX_BROADCAST_WIDGET_IDS = 128
 internal const val MAX_DELETED_WIDGET_IDS = 128
 
 internal data class SanitizedWidgetBroadcast(
@@ -87,7 +88,7 @@ internal fun sanitizeWidgetBroadcastSpec(
             safeAction == AppWidgetManager.ACTION_APPWIDGET_DISABLED ->
             SanitizedWidgetBroadcast(action = safeAction)
         safeAction == AppWidgetManager.ACTION_APPWIDGET_UPDATE -> {
-            if (appWidgetIds == null || appWidgetIds.isEmpty()) return null
+            if (appWidgetIds == null || appWidgetIds.isEmpty() || appWidgetIds.size > MAX_BROADCAST_WIDGET_IDS) return null
             SanitizedWidgetBroadcast(action = safeAction, appWidgetIds = appWidgetIds)
         }
         safeAction == AppWidgetManager.ACTION_APPWIDGET_DELETED -> {
@@ -103,8 +104,8 @@ internal fun sanitizeWidgetBroadcastSpec(
             )
         }
         safeAction == AppWidgetManager.ACTION_APPWIDGET_RESTORED -> {
-            if (oldAppWidgetIds == null || oldAppWidgetIds.isEmpty()) return null
-            if (appWidgetIds == null || appWidgetIds.isEmpty()) return null
+            if (oldAppWidgetIds == null || oldAppWidgetIds.isEmpty() || oldAppWidgetIds.size > MAX_BROADCAST_WIDGET_IDS) return null
+            if (appWidgetIds == null || appWidgetIds.isEmpty() || appWidgetIds.size > MAX_BROADCAST_WIDGET_IDS) return null
             SanitizedWidgetBroadcast(
                 action = safeAction,
                 appWidgetIds = appWidgetIds,
@@ -113,7 +114,7 @@ internal fun sanitizeWidgetBroadcastSpec(
         }
         safeAction == Intent.ACTION_LOCALE_CHANGED -> {
             if (hasAppWidgetIdsExtra) {
-                if (appWidgetIds == null || appWidgetIds.isEmpty()) return null
+                if (appWidgetIds == null || appWidgetIds.isEmpty() || appWidgetIds.size > MAX_BROADCAST_WIDGET_IDS) return null
                 SanitizedWidgetBroadcast(action = safeAction, appWidgetIds = appWidgetIds)
             } else {
                 SanitizedWidgetBroadcast(action = safeAction)
@@ -256,17 +257,21 @@ class SavingsWidgetReceiver : GlanceAppWidgetReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val sanitizedIntent = sanitizeWidgetBroadcastIntent(intent, includeSystemRefresh = true) ?: return
         if (sanitizedIntent.action in SYSTEM_REFRESH_ACTIONS) {
-            val pendingResult = goAsync()
+            val pendingResult = goAsync() ?: return
+            val appContext = context.applicationContext
             CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                 try {
                     withTimeoutOrNull(BROADCAST_REFRESH_TIMEOUT_MS) {
-                        WidgetUpdater.refreshAllForDateChange(context, replaceSchedule = true)
+                        WidgetUpdater.refreshAllForDateChange(appContext, replaceSchedule = true)
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
                 } finally {
-                    pendingResult.finish()
+                    try {
+                        pendingResult.finish()
+                    } catch (_: Exception) {
+                    }
                 }
             }
             return

@@ -1,6 +1,6 @@
 # 개인정보 처리방침 (Privacy Policy)
 
-최종 수정일: 2026-12-08
+최종 수정일: 2026-12-20
 
 ---
 
@@ -12,7 +12,7 @@
 - 본 앱은 회원가입, 로그인, 서버 연동을 제공하지 않습니다.
 - 사용자가 입력하는 적금 이름, 납입 금액, 이율, 시작일·만기일 등의 정보는 **사용자의 기기 내부(온디바이스)에만 저장**됩니다.
   - Android: 앱 전용 Preferences DataStore (`allowBackup="false"`, 데이터 추출·백업 규칙에서 제외)
-  - iOS: 앱과 위젯 확장 간 공유를 위한 기기 내 App Group 컨테이너(`group.com.hvboq.savingswidget`)의 UserDefaults
+  - iOS: 앱과 위젯 확장 간 공유를 위한 기기 내 App Group 컨테이너(`group.com.hvboq.savingswidget`) 내 백업 제외 보호 파일(구버전 `UserDefaults` 데이터 자동 이전 포함)
 - 입력 데이터는 외부 서버로 전송되거나 개발자가 열람할 수 없습니다.
 
 ### 2. 제3자 서비스·분석·광고 SDK
@@ -24,7 +24,7 @@
 - 앱을 기기에서 삭제하거나 기기의 앱 데이터를 초기화하면 저장된 모든 데이터가 즉시 영구 삭제됩니다.
 
 ### 4. 문의처
-- 개인정보 관련 문의: `<YOUR_SUPPORT_EMAIL>` 또는 https://github.com/hvboq/savings-widget
+- 개인정보 관련 문의: `<YOUR_SUPPORT_EMAIL>` 또는 https://github.com/vaporlocomotive-dev/savings-widget
 
 ---
 
@@ -36,7 +36,7 @@
 - The app provides no user accounts, sign-in, or cloud sync.
 - Savings records you enter (account label, amounts, interest rate, start date, maturity date) are stored **strictly on your device**:
   - Android: App-private Preferences DataStore (excluded from cloud backup and device transfer via backup/data extraction rules, `allowBackup="false"`).
-  - iOS: On-device App Group container (`group.com.hvboq.savingswidget`) UserDefaults shared strictly between the app and its WidgetKit extension.
+  - iOS: Backup-excluded protected file inside the on-device App Group container (`group.com.hvboq.savingswidget`), shared strictly between the app and its WidgetKit extension (including automatic migration of legacy `UserDefaults` data).
 - No user-entered data is transmitted off your device or accessible to the developer.
 
 ### 2. Third-Party SDKs, Analytics, and Tracking
@@ -48,4 +48,4 @@
 - Clearing app storage or uninstalling the app permanently removes all locally stored data.
 
 ### 4. Contact
-- Privacy inquiries: `<YOUR_SUPPORT_EMAIL>` or https://github.com/hvboq/savings-widget
+- Privacy inquiries: `<YOUR_SUPPORT_EMAIL>` or https://github.com/vaporlocomotive-dev/savings-widget

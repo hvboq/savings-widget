@@ -226,10 +226,20 @@ object SavingsJson {
                             when (val esc = raw[i]) {
                                 'u' -> {
                                     if (i + 4 >= n) return false
-                                    val codeUnit = parseHex4(raw, i + 1)
-                                    if (codeUnit < 0) return false
-                                    keyBuilder?.append(codeUnit.toChar())
+                                    val u1 = parseHex4(raw, i + 1)
+                                    if (u1 < 0) return false
                                     i += 5
+                                    if (u1 in 0xD800..0xDBFF) {
+                                        if (i + 5 >= n || raw[i] != '\\' || raw[i + 1] != 'u') return false
+                                        val u2 = parseHex4(raw, i + 2)
+                                        if (u2 !in 0xDC00..0xDFFF) return false
+                                        keyBuilder?.append(u1.toChar())?.append(u2.toChar())
+                                        i += 6
+                                    } else if (u1 in 0xDC00..0xDFFF) {
+                                        return false
+                                    } else {
+                                        keyBuilder?.append(u1.toChar())
+                                    }
                                 }
                                 '"', '\\', '/', 'b', 'f', 'n', 'r', 't' -> {
                                     keyBuilder?.append(
@@ -253,6 +263,12 @@ object SavingsJson {
                             i++
                             break
                         } else if (ch.code < 0x20) {
+                            return false
+                        } else if (Character.isHighSurrogate(ch)) {
+                            if (i + 1 >= n || !Character.isLowSurrogate(raw[i + 1])) return false
+                            keyBuilder?.append(ch)?.append(raw[i + 1])
+                            i += 2
+                        } else if (Character.isLowSurrogate(ch)) {
                             return false
                         } else {
                             keyBuilder?.append(ch)

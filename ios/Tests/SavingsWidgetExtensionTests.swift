@@ -191,6 +191,11 @@ final class SavingsWidgetExtensionTests: XCTestCase {
         let specialURL = SavingsWidgetSupport.widgetURL(for: specialID)
         XCTAssertEqual(SavingsDeepLink(url: specialURL), .savings(id: specialID))
 
+        for dotID in [".", ".."] {
+            let dotURL = SavingsWidgetSupport.widgetURL(for: dotID)
+            XCTAssertEqual(SavingsDeepLink(url: dotURL), .savings(id: dotID), dotID)
+        }
+
         XCTAssertEqual(SavingsDeepLink(url: try XCTUnwrap(URL(string: "SAVINGSWIDGET://PORTFOLIO"))), .portfolio)
         XCTAssertEqual(SavingsDeepLink(url: try XCTUnwrap(URL(string: "SavingsWidget://Add"))), .add)
         XCTAssertEqual(SavingsDeepLink(url: try XCTUnwrap(URL(string: "SavingsWidget://Savings/item-9"))), .savings(id: "item-9"))

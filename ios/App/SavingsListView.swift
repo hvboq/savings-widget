@@ -200,8 +200,9 @@ struct SavingsListView: View {
             } message: { Text("‘\(Self.deletionDisplayName(for: $0))’의 적금 기록이 삭제돼요.") }
         }
         .onOpenURL { url in
+            guard SavingsDeepLink(url: url) != nil else { return }
+            store.reload()
             let currentToday = CalendarDate.today
-            today = currentToday
             let hadDeletion = deletion != nil
             var nextEditor = editor
             var nextDeletion = deletion
@@ -212,6 +213,7 @@ struct SavingsListView: View {
                 editor: &nextEditor,
                 deletion: &nextDeletion
             ) else { return }
+            today = currentToday
             pendingDeepLinkTask?.cancel()
             pendingDeepLinkTask = nil
             if hadDeletion, let targetEditor = nextEditor {
@@ -225,6 +227,10 @@ struct SavingsListView: View {
                 deletion = nextDeletion
                 editor = nextEditor
             }
+        }
+        .onDisappear {
+            pendingDeepLinkTask?.cancel()
+            pendingDeepLinkTask = nil
         }
         .onChange(of: scenePhase) { _, phase in if phase == .active { today = .today } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in today = .today }

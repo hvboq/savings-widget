@@ -1,6 +1,6 @@
 # 적금 위젯 (Savings Widget)
 
-[![Android](https://github.com/hvboq/savings-widget/actions/workflows/android.yml/badge.svg)](https://github.com/hvboq/savings-widget/actions/workflows/android.yml) [![iOS](https://github.com/hvboq/savings-widget/actions/workflows/ios.yml/badge.svg)](https://github.com/hvboq/savings-widget/actions/workflows/ios.yml)
+[![Android](https://github.com/vaporlocomotive-dev/savings-widget/actions/workflows/android.yml/badge.svg)](https://github.com/vaporlocomotive-dev/savings-widget/actions/workflows/android.yml) [![iOS](https://github.com/vaporlocomotive-dev/savings-widget/actions/workflows/ios.yml/badge.svg)](https://github.com/vaporlocomotive-dev/savings-widget/actions/workflows/ios.yml)
 
 매월 납입하는 적금의 예상 원금, 목표 진행률, 다음 납입일과 만기 D-Day를 앱과 위젯에서 확인할 수 있습니다.
 
@@ -32,10 +32,12 @@
 
 Android는 Compose Material 3, Glance, Preferences DataStore, kotlinx.serialization, WorkManager를 사용합니다. 최소 API 26, 대상 API 37, 컴파일 SDK 37.2이며 JVM 타깃은 17입니다. 릴리스 빌드는 R8 코드·리소스 축소, 데이터 추출 규칙, 예측 뒤로가기를 지원합니다. Gradle 버전은 Wrapper(9.9.4, `distributionSha256Sum` 검증)에서, 플러그인(AGP 9.5.3·Kotlin 2.5.0)·빌드 클래스패스 CVE 버전 제약·라이브러리 버전은 Gradle 설정과 버전 카탈로그에서 관리합니다.
 
-iOS는 iOS 17 이상을 지원하며 Swift 6 및 Observation(`@Observable`)을 사용합니다. SwiftUI 앱과 WidgetKit 확장이 App Group의 UserDefaults를 통해 Codable JSON을 공유하며, 양 타깃에 Privacy Manifest(`PrivacyInfo.xcprivacy`)와 수출 규정·카테고리 메타데이터를 포함합니다. XcodeGen 명세로 앱·확장·XCTest 타깃을 생성합니다.
+iOS는 iOS 17 이상을 지원하며 Swift 6 및 Observation(`@Observable`)을 사용합니다. SwiftUI 앱과 WidgetKit 확장이 App Group 컨테이너(`group.com.hvboq.savingswidget`)의 백업 제외 보호 파일(`isExcludedFromBackup`, `completeFileProtectionUntilFirstUserAuthentication`)로 Codable JSON을 공유하며, 구버전 `UserDefaults` 데이터를 안전하게 마이그레이션합니다. 양 타깃에 Privacy Manifest(`PrivacyInfo.xcprivacy`)와 수출 규정·카테고리 메타데이터를 포함합니다. XcodeGen 명세로 앱·확장·XCTest 타깃을 생성합니다.
 
 ```text
-.github/workflows/                     # android.yml, ios.yml, release.yml
+.github/
+├── dependabot.yml                     # 주간 의존성 업데이트 설정 (Actions·Gradle·Bundler)
+└── workflows/                         # android.yml, ios.yml, release.yml
 android/
 ├── app/src/main/                      # 앱, 도메인 모델, 단일·포트폴리오 Glance 위젯 및 리소스
 ├── app/src/test/                      # JVM 단위 테스트
@@ -57,6 +59,7 @@ ios/
 ├── Gemfile
 └── Gemfile.lock
 PRIVACY_POLICY.md                      # 개인정보 처리방침 (한/영)
+SECURITY.md                            # 보안 취약점 제보 정책 (한/영)
 shared/test-vectors/savings-parity.json # Android와 iOS의 공용 골든 패리티 벡터
 ```
 
@@ -73,7 +76,7 @@ cd android
 ./gradlew testDebugUnitTest assembleDebug compileDebugAndroidTestKotlin lintDebug
 ```
 
-JVM 단위 테스트 107개를 실행하고 디버그 APK를 `app/build/outputs/apk/debug/`에 생성합니다. 계측 테스트(`WidgetSnapshotTest` 2개, `AppDeviceVerificationTest` 4개)는 위 명령에서 컴파일합니다. 위젯 스냅샷이 필요하면 에뮬레이터나 실기기에서 `./scripts/widget-snapshots.sh build/widget-snapshots`를 실행합니다. 단일·포트폴리오 10개 상태(소형·와이드·한 줄·만기·빈 상태)를 라이트·다크로 렌더링해 PNG 20개를 추출합니다.
+JVM 단위 테스트 109개를 실행하고 디버그 APK를 `app/build/outputs/apk/debug/`에 생성합니다. 계측 테스트(`WidgetSnapshotTest` 2개, `AppDeviceVerificationTest` 4개)는 위 명령에서 컴파일합니다. 위젯 스냅샷이 필요하면 에뮬레이터나 실기기에서 `./scripts/widget-snapshots.sh build/widget-snapshots`를 실행합니다. 단일·포트폴리오 10개 상태(소형·와이드·한 줄·만기·빈 상태)를 라이트·다크로 렌더링해 PNG 20개를 추출합니다.
 
 ### iOS
 
@@ -87,7 +90,7 @@ xcodebuild build -project SavingsWidget.xcodeproj -scheme SavingsWidget -destina
 xcodebuild test -project SavingsWidget.xcodeproj -scheme SavingsWidget -destination "$destination" CODE_SIGNING_ALLOWED=NO
 ```
 
-`SavingsWidget` 스킴은 앱과 위젯 확장을 빌드하고 `SavingsWidgetTests`의 XCTest 102개를 실행합니다.
+`SavingsWidget` 스킴은 앱과 위젯 확장을 빌드하고 `SavingsWidgetTests`의 XCTest 107개를 실행합니다.
 
 ## CI
 

@@ -938,4 +938,70 @@ class SavingsWidgetContentTest {
             ),
         )
     }
+
+    @Test
+    fun sanitizeWidgetBroadcastSpec_enforcesMaxBroadcastWidgetIdsLimit() {
+        val exactLimit = IntArray(MAX_BROADCAST_WIDGET_IDS) { it + 1 }
+        val overLimit = IntArray(MAX_BROADCAST_WIDGET_IDS + 1) { it + 1 }
+
+        // 128건 이하는 정상 통과하고 129건 이상은 DoS 방어를 위해 차단한다.
+        assertEquals(
+            MAX_BROADCAST_WIDGET_IDS,
+            sanitizeWidgetBroadcastSpec(
+                action = AppWidgetManager.ACTION_APPWIDGET_UPDATE,
+                includeSystemRefresh = true,
+                appWidgetIds = exactLimit,
+            )?.appWidgetIds?.size,
+        )
+        assertNull(
+            sanitizeWidgetBroadcastSpec(
+                action = AppWidgetManager.ACTION_APPWIDGET_UPDATE,
+                includeSystemRefresh = true,
+                appWidgetIds = overLimit,
+            ),
+        )
+
+        val validRestored = sanitizeWidgetBroadcastSpec(
+            action = AppWidgetManager.ACTION_APPWIDGET_RESTORED,
+            includeSystemRefresh = false,
+            appWidgetIds = exactLimit,
+            oldAppWidgetIds = exactLimit,
+        )
+        assertEquals(MAX_BROADCAST_WIDGET_IDS, validRestored?.appWidgetIds?.size)
+        assertEquals(MAX_BROADCAST_WIDGET_IDS, validRestored?.oldAppWidgetIds?.size)
+        assertNull(
+            sanitizeWidgetBroadcastSpec(
+                action = AppWidgetManager.ACTION_APPWIDGET_RESTORED,
+                includeSystemRefresh = false,
+                appWidgetIds = overLimit,
+                oldAppWidgetIds = intArrayOf(1),
+            ),
+        )
+        assertNull(
+            sanitizeWidgetBroadcastSpec(
+                action = AppWidgetManager.ACTION_APPWIDGET_RESTORED,
+                includeSystemRefresh = false,
+                appWidgetIds = intArrayOf(1),
+                oldAppWidgetIds = overLimit,
+            ),
+        )
+
+        assertEquals(
+            MAX_BROADCAST_WIDGET_IDS,
+            sanitizeWidgetBroadcastSpec(
+                action = Intent.ACTION_LOCALE_CHANGED,
+                includeSystemRefresh = true,
+                hasAppWidgetIdsExtra = true,
+                appWidgetIds = exactLimit,
+            )?.appWidgetIds?.size,
+        )
+        assertNull(
+            sanitizeWidgetBroadcastSpec(
+                action = Intent.ACTION_LOCALE_CHANGED,
+                includeSystemRefresh = true,
+                hasAppWidgetIdsExtra = true,
+                appWidgetIds = overLimit,
+            ),
+        )
+    }
 }
