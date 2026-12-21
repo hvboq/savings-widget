@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-XCODEGEN_VERSION="2.49.0"
-XCODEGEN_SHA256="ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53"
+XCODEGEN_VERSION="2.49.1"
+XCODEGEN_SHA256="85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b"
 
 install_dir="$(mktemp -d "${RUNNER_TEMP:?}/xcodegen.XXXXXX")"
 trap 'rm -rf "$install_dir"' ERR
