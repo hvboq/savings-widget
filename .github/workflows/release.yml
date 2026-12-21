@@ -52,6 +52,10 @@ on:
         options:
           - none
           - store
+      publish_release:
+        description: "GitHub Release 발행 여부 (platform=all, release 빌드, v* 태그 또는 version_name 필요)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -68,6 +72,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    outputs:
+      signing_status: ${{ steps.signing.outputs.signing_status }}
     defaults:
       run:
         working-directory: android
@@ -91,24 +97,104 @@ jobs:
 
       - name: Resolve version and build options
         env:
+          GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
+          INPUT_PLATFORM: ${{ inputs.platform }}
           INPUT_VERSION_NAME: ${{ inputs.version_name }}
           INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
           INPUT_ANDROID_BUILD_TYPE: ${{ inputs.android_build_type }}
           INPUT_ANDROID_FORMAT: ${{ inputs.android_format }}
           INPUT_DEPLOY: ${{ inputs.deploy }}
+          INPUT_PUBLISH_RELEASE: ${{ inputs.publish_release }}
           RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
           version_name="${INPUT_VERSION_NAME:-}"
-          if [ -z "$version_name" ] && [ "$EVENT_NAME" = "push" ]; then
+          if [ -z "$version_name" ] && { [ "$EVENT_NAME" = "push" ] || { [ "$REF_TYPE" = "tag" ] && [[ "$REF" == refs/tags/v* ]]; }; }; then
             version_name="${REF_NAME#v}"
           fi
           if [ -n "$version_name" ]; then
             if ! [[ "$version_name" =~ ^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$ ]] || [[ "$version_name" == *".."* ]]; then
               echo "::error::유효하지 않은 version_name 형식입니다. (최대 64자, 영숫자로 시작하며 '..' 없는 [0-9A-Za-z._+-] 만 허용)"
               exit 1
+            fi
+          fi
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "${INPUT_PUBLISH_RELEASE:-false}" = "true" ]; then
+            if [ "${INPUT_PLATFORM:-all}" != "all" ]; then
+              echo "::error::publish_release=true 사용 시 Android와 iOS 산출물을 모두 포함하도록 platform=all을 선택해야 합니다."
+              exit 1
+            fi
+            if [ "${INPUT_ANDROID_BUILD_TYPE:-release}" != "release" ]; then
+              echo "::error::publish_release=true 사용 시 android_build_type=release여야 합니다. (디버그 빌드는 공개 GitHub Release로 발행할 수 없습니다)"
+              exit 1
+            fi
+            if [ "$REF_TYPE" = "tag" ] && [[ "$REF" == refs/tags/v* ]]; then
+              release_tag="$REF_NAME"
+            elif [ -n "${INPUT_VERSION_NAME:-}" ]; then
+              release_tag="v${INPUT_VERSION_NAME#v}"
+            else
+              echo "::error::publish_release=true 사용 시 v* 태그에서 실행하거나 version_name을 지정해야 합니다."
+              exit 1
+            fi
+            if ! [[ "$release_tag" =~ ^v[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$ ]] || [[ "$release_tag" == *".."* ]]; then
+              echo "::error::유효하지 않은 릴리스 태그 형식입니다. (v로 시작, 최대 65자, '..' 없는 [0-9A-Za-z._+-] 만 허용)"
+              exit 1
+            fi
+
+            encoded_tag="${release_tag//+/%2B}"
+            tag_ref_jq='(if type == "array" then .[] else . end) | "\(.ref) \(.object.type) \(.object.sha)"'
+            set +e
+            tag_ref_output="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${encoded_tag}" --jq "$tag_ref_jq" 2>&1)"
+            tag_ref_status=$?
+            set -e
+
+            tag_exists=false
+            tag_obj_type=""
+            tag_obj_sha=""
+            if [ "$tag_ref_status" -eq 0 ]; then
+              while IFS=' ' read -r ref_path obj_type obj_sha; do
+                if [ "$ref_path" = "refs/tags/${release_tag}" ]; then
+                  tag_exists=true
+                  tag_obj_type="$obj_type"
+                  tag_obj_sha="$obj_sha"
+                  break
+                fi
+              done <<< "$tag_ref_output"
+            elif printf '%s\n' "$tag_ref_output" | grep -qiE 'http 404|404 not found|"status"[[:space:]]*:[[:space:]]*"404"'; then
+              tag_exists=false
+            else
+              printf '%s\n' "$tag_ref_output" >&2
+              echo "::error::원격 태그(${release_tag}) 조회에 실패했습니다 (exit=${tag_ref_status})."
+              exit 1
+            fi
+
+            if [ "$tag_exists" = "true" ]; then
+              deref_hops=0
+              while [ "$tag_obj_type" = "tag" ]; do
+                deref_hops=$((deref_hops + 1))
+                if [ "$deref_hops" -gt 5 ]; then
+                  echo "::error::원격 태그(${release_tag})의 annotated tag 중첩 한도를 초과했습니다."
+                  exit 1
+                fi
+                if ! [[ "$tag_obj_sha" =~ ^[0-9a-f]{40}$ ]]; then
+                  echo "::error::원격 태그(${release_tag})의 SHA 형식이 유효하지 않습니다: ${tag_obj_sha}"
+                  exit 1
+                fi
+                tag_obj_output="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${tag_obj_sha}" --jq '"\(.object.type) \(.object.sha)"')"
+                IFS=' ' read -r tag_obj_type tag_obj_sha <<< "$tag_obj_output"
+              done
+              if [ "$tag_obj_type" != "commit" ] || ! [[ "$tag_obj_sha" =~ ^[0-9a-f]{40}$ ]]; then
+                echo "::error::원격 태그(${release_tag})가 유효한 커밋을 가리키지 않습니다 (${tag_obj_type} ${tag_obj_sha})."
+                exit 1
+              fi
+              if [ "$tag_obj_sha" != "$GITHUB_SHA" ]; then
+                echo "::error::원격 태그 ${release_tag}이(가) 현재 커밋(${GITHUB_SHA})이 아닌 다른 커밋(${tag_obj_sha})을 가리키고 있습니다."
+                exit 1
+              fi
             fi
           fi
 
@@ -158,6 +244,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Prepare optional signing and Play Store credentials
+        id: signing
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -218,6 +305,14 @@ jobs:
             echo "GOOGLE_PLAY_JSON_KEY_FILE=${RUNNER_TEMP}/play-key.json" >> "$GITHUB_ENV"
           fi
 
+          if [ "$ANDROID_BUILD_TYPE" = "debug" ]; then
+            echo "signing_status=debug" >> "$GITHUB_OUTPUT"
+          elif [ "$keystore_count" -eq 4 ]; then
+            echo "signing_status=signed" >> "$GITHUB_OUTPUT"
+          else
+            echo "signing_status=unsigned" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Test and build with Fastlane
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -264,6 +359,8 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+    outputs:
+      signing_status: ${{ steps.build.outputs.signing_status }}
     defaults:
       run:
         working-directory: ios
@@ -283,23 +380,104 @@ jobs:
 
       - name: Resolve version and build options
         env:
+          GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
+          INPUT_PLATFORM: ${{ inputs.platform }}
+          INPUT_ANDROID_BUILD_TYPE: ${{ inputs.android_build_type }}
           INPUT_VERSION_NAME: ${{ inputs.version_name }}
           INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
           INPUT_IOS_EXPORT_METHOD: ${{ inputs.ios_export_method }}
           INPUT_DEPLOY: ${{ inputs.deploy }}
+          INPUT_PUBLISH_RELEASE: ${{ inputs.publish_release }}
           RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
           version_name="${INPUT_VERSION_NAME:-}"
-          if [ -z "$version_name" ] && [ "$EVENT_NAME" = "push" ]; then
+          if [ -z "$version_name" ] && { [ "$EVENT_NAME" = "push" ] || { [ "$REF_TYPE" = "tag" ] && [[ "$REF" == refs/tags/v* ]]; }; }; then
             version_name="${REF_NAME#v}"
           fi
           if [ -n "$version_name" ]; then
             if ! [[ "$version_name" =~ ^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$ ]] || [[ "$version_name" == *".."* ]]; then
               echo "::error::유효하지 않은 version_name 형식입니다. (최대 64자, 영숫자로 시작하며 '..' 없는 [0-9A-Za-z._+-] 만 허용)"
               exit 1
+            fi
+          fi
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "${INPUT_PUBLISH_RELEASE:-false}" = "true" ]; then
+            if [ "${INPUT_PLATFORM:-all}" != "all" ]; then
+              echo "::error::publish_release=true 사용 시 Android와 iOS 산출물을 모두 포함하도록 platform=all을 선택해야 합니다."
+              exit 1
+            fi
+            if [ "${INPUT_ANDROID_BUILD_TYPE:-release}" != "release" ]; then
+              echo "::error::publish_release=true 사용 시 android_build_type=release여야 합니다. (디버그 빌드는 공개 GitHub Release로 발행할 수 없습니다)"
+              exit 1
+            fi
+            if [ "$REF_TYPE" = "tag" ] && [[ "$REF" == refs/tags/v* ]]; then
+              release_tag="$REF_NAME"
+            elif [ -n "${INPUT_VERSION_NAME:-}" ]; then
+              release_tag="v${INPUT_VERSION_NAME#v}"
+            else
+              echo "::error::publish_release=true 사용 시 v* 태그에서 실행하거나 version_name을 지정해야 합니다."
+              exit 1
+            fi
+            if ! [[ "$release_tag" =~ ^v[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$ ]] || [[ "$release_tag" == *".."* ]]; then
+              echo "::error::유효하지 않은 릴리스 태그 형식입니다. (v로 시작, 최대 65자, '..' 없는 [0-9A-Za-z._+-] 만 허용)"
+              exit 1
+            fi
+
+            encoded_tag="${release_tag//+/%2B}"
+            tag_ref_jq='(if type == "array" then .[] else . end) | "\(.ref) \(.object.type) \(.object.sha)"'
+            set +e
+            tag_ref_output="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${encoded_tag}" --jq "$tag_ref_jq" 2>&1)"
+            tag_ref_status=$?
+            set -e
+
+            tag_exists=false
+            tag_obj_type=""
+            tag_obj_sha=""
+            if [ "$tag_ref_status" -eq 0 ]; then
+              while IFS=' ' read -r ref_path obj_type obj_sha; do
+                if [ "$ref_path" = "refs/tags/${release_tag}" ]; then
+                  tag_exists=true
+                  tag_obj_type="$obj_type"
+                  tag_obj_sha="$obj_sha"
+                  break
+                fi
+              done <<< "$tag_ref_output"
+            elif printf '%s\n' "$tag_ref_output" | grep -qiE 'http 404|404 not found|"status"[[:space:]]*:[[:space:]]*"404"'; then
+              tag_exists=false
+            else
+              printf '%s\n' "$tag_ref_output" >&2
+              echo "::error::원격 태그(${release_tag}) 조회에 실패했습니다 (exit=${tag_ref_status})."
+              exit 1
+            fi
+
+            if [ "$tag_exists" = "true" ]; then
+              deref_hops=0
+              while [ "$tag_obj_type" = "tag" ]; do
+                deref_hops=$((deref_hops + 1))
+                if [ "$deref_hops" -gt 5 ]; then
+                  echo "::error::원격 태그(${release_tag})의 annotated tag 중첩 한도를 초과했습니다."
+                  exit 1
+                fi
+                if ! [[ "$tag_obj_sha" =~ ^[0-9a-f]{40}$ ]]; then
+                  echo "::error::원격 태그(${release_tag})의 SHA 형식이 유효하지 않습니다: ${tag_obj_sha}"
+                  exit 1
+                fi
+                tag_obj_output="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${tag_obj_sha}" --jq '"\(.object.type) \(.object.sha)"')"
+                IFS=' ' read -r tag_obj_type tag_obj_sha <<< "$tag_obj_output"
+              done
+              if [ "$tag_obj_type" != "commit" ] || ! [[ "$tag_obj_sha" =~ ^[0-9a-f]{40}$ ]]; then
+                echo "::error::원격 태그(${release_tag})가 유효한 커밋을 가리키지 않습니다 (${tag_obj_type} ${tag_obj_sha})."
+                exit 1
+              fi
+              if [ "$tag_obj_sha" != "$GITHUB_SHA" ]; then
+                echo "::error::원격 태그 ${release_tag}이(가) 현재 커밋(${GITHUB_SHA})이 아닌 다른 커밋(${tag_obj_sha})을 가리키고 있습니다."
+                exit 1
+              fi
             fi
           fi
 
@@ -339,6 +517,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Test and build with Fastlane
+        id: build
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
@@ -413,11 +592,14 @@ jobs:
 
           if [ "$DEPLOY_MODE" = "store" ]; then
             bundle exec fastlane deploy_testflight
+            echo "signing_status=signed" >> "$GITHUB_OUTPUT"
           elif [ "$has_manual" = "true" ] || [ "$has_match" = "true" ]; then
             bundle exec fastlane build_release
+            echo "signing_status=signed" >> "$GITHUB_OUTPUT"
           else
             echo "::notice::iOS 서명 시크릿이 없어 미서명(unsigned) xcarchive 빌드로 진행합니다."
             bundle exec fastlane build_unsigned
+            echo "signing_status=unsigned" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Clean up temporary signing files
@@ -450,49 +632,323 @@ jobs:
   github-release:
     name: Publish GitHub Release
     needs: [android, ios]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_release == true && inputs.platform == 'all')) &&
+      needs.android.result == 'success' &&
+      needs.ios.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Download Android build artifacts
+        if: needs.android.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: android-fastlane-build
           path: dist/android
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Download iOS build artifacts
+        if: needs.ios.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ios-fastlane-build
           path: dist/ios
 
+      - name: Stage release assets and generate SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          rm -rf release-assets
+          mkdir -p release-assets
+
+          raw_files=()
+          for platform_dir in dist/android dist/ios; do
+            platform_count=0
+            if [ -d "$platform_dir" ]; then
+              while IFS= read -r -d '' file; do
+                raw_files+=("$file")
+                platform_count=$((platform_count + 1))
+              done < <(find "$platform_dir" -maxdepth 2 -type f -print0 | LC_ALL=C sort -z)
+            fi
+            if [ "$platform_count" -eq 0 ]; then
+              echo "::error::${platform_dir} 아티팩트가 비어 있어 완전한 릴리스를 발행할 수 없습니다."
+              exit 1
+            fi
+          done
+
+          for src in "${raw_files[@]}"; do
+            base="$(basename -- "$src")"
+            if [ "$base" = "SHA256SUMS.txt" ]; then
+              echo "::error::빌드 산출물 파일명이 SHA256SUMS.txt와 충돌합니다: ${src}"
+              exit 1
+            fi
+            if [ -e "release-assets/${base}" ]; then
+              echo "::error::중복된 릴리스 산출물 파일명이 감지되었습니다: ${base}"
+              exit 1
+            fi
+            cp -- "$src" "release-assets/${base}"
+          done
+
+          (
+            cd release-assets
+            asset_names=()
+            while IFS= read -r -d '' name; do
+              asset_names+=("$name")
+            done < <(find . -maxdepth 1 -type f -printf '%f\0' | LC_ALL=C sort -z)
+            if [ "${#asset_names[@]}" -eq 0 ]; then
+              echo "::error::스테이징된 릴리스 산출물이 없습니다."
+              exit 1
+            fi
+            sha256sum -- "${asset_names[@]}" > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_PLATFORM: ${{ inputs.platform }}
+          INPUT_ANDROID_BUILD_TYPE: ${{ inputs.android_build_type }}
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+          ANDROID_RESULT: ${{ needs.android.result }}
+          ANDROID_SIGNING_STATUS: ${{ needs.android.outputs.signing_status }}
+          IOS_RESULT: ${{ needs.ios.result }}
+          IOS_SIGNING_STATUS: ${{ needs.ios.outputs.signing_status }}
         run: |
           set -euo pipefail
-          if ! [[ "$TAG_NAME" =~ ^v[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$ ]] || [[ "$TAG_NAME" == *".."* ]]; then
-            echo "::error::유효하지 않은 릴리스 태그 형식입니다."
-            exit 1
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "${INPUT_PLATFORM:-all}" != "all" ]; then
+              echo "::error::publish_release=true 사용 시 Android와 iOS 산출물을 모두 포함하도록 platform=all을 선택해야 합니다."
+              exit 1
+            fi
+            if [ "${INPUT_ANDROID_BUILD_TYPE:-release}" != "release" ]; then
+              echo "::error::publish_release=true 사용 시 android_build_type=release여야 합니다. (디버그 빌드는 공개 GitHub Release로 발행할 수 없습니다)"
+              exit 1
+            fi
           fi
-          mapfile -t files < <(find dist -maxdepth 2 -type f | sort)
-          if [ "${#files[@]}" -eq 0 ]; then
-            echo "::error::릴리스에 업로드할 아티팩트가 없습니다."
+
+          if [ "$ANDROID_RESULT" != "success" ] || [ "$IOS_RESULT" != "success" ]; then
+            echo "::error::Android와 iOS 빌드가 모두 성공해야 GitHub Release를 발행할 수 있습니다."
             exit 1
           fi
 
+          use_verify_tag=false
+          if [ "$REF_TYPE" = "tag" ] && [[ "$REF" == refs/tags/v* ]]; then
+            tag_name="$REF_NAME"
+            use_verify_tag=true
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ -z "${INPUT_VERSION_NAME:-}" ]; then
+              echo "::error::publish_release=true 사용 시 v* 태그에서 실행하거나 version_name을 지정해야 합니다."
+              exit 1
+            fi
+            tag_name="v${INPUT_VERSION_NAME#v}"
+          else
+            echo "::error::릴리스 태그를 결정할 수 없습니다."
+            exit 1
+          fi
+
+          if ! [[ "$tag_name" =~ ^v[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$ ]] || [[ "$tag_name" == *".."* ]]; then
+            echo "::error::유효하지 않은 릴리스 태그 형식입니다."
+            exit 1
+          fi
+
+          encoded_tag="${tag_name//+/%2B}"
+          tag_ref_jq='(if type == "array" then .[] else . end) | "\(.ref) \(.object.type) \(.object.sha)"'
           set +e
-          release_view_output="$(gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" 2>&1)"
+          tag_ref_output="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${encoded_tag}" --jq "$tag_ref_jq" 2>&1)"
+          tag_ref_status=$?
+          set -e
+
+          tag_exists=false
+          tag_obj_type=""
+          tag_obj_sha=""
+          if [ "$tag_ref_status" -eq 0 ]; then
+            while IFS=' ' read -r ref_path obj_type obj_sha; do
+              if [ "$ref_path" = "refs/tags/${tag_name}" ]; then
+                tag_exists=true
+                tag_obj_type="$obj_type"
+                tag_obj_sha="$obj_sha"
+                break
+              fi
+            done <<< "$tag_ref_output"
+          elif printf '%s\n' "$tag_ref_output" | grep -qiE 'http 404|404 not found|"status"[[:space:]]*:[[:space:]]*"404"'; then
+            tag_exists=false
+          else
+            printf '%s\n' "$tag_ref_output" >&2
+            echo "::error::원격 태그(${tag_name}) 조회에 실패했습니다 (exit=${tag_ref_status})."
+            exit 1
+          fi
+
+          if [ "$tag_exists" = "true" ]; then
+            deref_hops=0
+            while [ "$tag_obj_type" = "tag" ]; do
+              deref_hops=$((deref_hops + 1))
+              if [ "$deref_hops" -gt 5 ]; then
+                echo "::error::원격 태그(${tag_name})의 annotated tag 중첩 한도를 초과했습니다."
+                exit 1
+              fi
+              if ! [[ "$tag_obj_sha" =~ ^[0-9a-f]{40}$ ]]; then
+                echo "::error::원격 태그(${tag_name})의 SHA 형식이 유효하지 않습니다: ${tag_obj_sha}"
+                exit 1
+              fi
+              tag_obj_output="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${tag_obj_sha}" --jq '"\(.object.type) \(.object.sha)"')"
+              IFS=' ' read -r tag_obj_type tag_obj_sha <<< "$tag_obj_output"
+            done
+            if [ "$tag_obj_type" != "commit" ] || ! [[ "$tag_obj_sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::원격 태그(${tag_name})가 유효한 커밋을 가리키지 않습니다 (${tag_obj_type} ${tag_obj_sha})."
+              exit 1
+            fi
+            if [ "$tag_obj_sha" != "$GITHUB_SHA" ]; then
+              echo "::error::원격 태그 ${tag_name}이(가) 현재 커밋(${GITHUB_SHA})이 아닌 다른 커밋(${tag_obj_sha})을 가리키고 있습니다."
+              exit 1
+            fi
+          fi
+
+          release_files=()
+          while IFS= read -r -d '' file; do
+            release_files+=("$file")
+          done < <(find release-assets -maxdepth 1 -type f -print0 | LC_ALL=C sort -z)
+
+          if [ "${#release_files[@]}" -eq 0 ] || [ ! -f "release-assets/SHA256SUMS.txt" ]; then
+            echo "::error::릴리스에 업로드할 아티팩트 또는 SHA256SUMS.txt가 없습니다."
+            exit 1
+          fi
+
+          has_unsigned=false
+          case "${ANDROID_SIGNING_STATUS:-unsigned}" in
+            signed) android_status_label="서명됨 (signed)" ;;
+            debug)
+              echo "::error::디버그 빌드는 공개 GitHub Release로 발행할 수 없습니다."
+              exit 1
+              ;;
+            *)
+              android_status_label="미서명 (unsigned)"
+              has_unsigned=true
+              ;;
+          esac
+
+          case "${IOS_SIGNING_STATUS:-unsigned}" in
+            signed) ios_status_label="서명됨 (signed)" ;;
+            *)
+              ios_status_label="미서명 (unsigned)"
+              has_unsigned=true
+              ;;
+          esac
+
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          short_sha="${GITHUB_SHA:0:7}"
+
+          work_tmp_dir="$(mktemp -d "${RUNNER_TEMP:?}/release-publish.XXXXXX")"
+          trap 'rm -rf "$work_tmp_dir"' EXIT
+          notes_file="${work_tmp_dir}/release-notes.md"
+          staged_names_file="${work_tmp_dir}/staged-names.txt"
+          merged_notes_file="${work_tmp_dir}/release-notes-merged.md"
+
+          for staged_file in "${release_files[@]}"; do
+            printf '%s\n' "$(basename -- "$staged_file")"
+          done > "$staged_names_file"
+
+          # shellcheck disable=SC2016
+          {
+            printf '<!-- release-metadata:start -->\n'
+            printf '## 릴리스 메타데이터\n\n'
+            printf -- '- **태그:** `%s`\n' "$tag_name"
+            printf -- '- **커밋:** `%s`\n' "$GITHUB_SHA"
+            printf -- '- **워크플로 실행:** %s\n' "$run_url"
+            printf -- '- **Android 빌드:** %s\n' "$android_status_label"
+            printf -- '- **iOS 빌드:** %s\n' "$ios_status_label"
+            if [ "$has_unsigned" = "true" ]; then
+              printf '\n> **서명 안내:** 서명 시크릿이 설정되지 않아 미서명(unsigned) 산출물이 포함되어 있습니다. 기기 설치나 스토어 배포 전 별도 서명이 필요합니다.\n'
+            fi
+            printf '\n### 포함 파일 및 체크섬 (`SHA256SUMS.txt`)\n\n'
+            while IFS= read -r checksum_line; do
+              asset_name="${checksum_line#*  }"
+              printf -- '- `%s`\n' "$asset_name"
+            done < release-assets/SHA256SUMS.txt
+            printf -- '- `SHA256SUMS.txt`\n\n'
+            printf '무결성 검증:\n'
+            printf '```sh\nsha256sum -c SHA256SUMS.txt\n```\n'
+            printf '<!-- release-metadata:end -->\n'
+          } > "$notes_file"
+
+          set +e
+          release_view_output="$(gh release view "$tag_name" --repo "$GITHUB_REPOSITORY" 2>&1)"
           release_view_status=$?
           set -e
 
           if [ "$release_view_status" -eq 0 ]; then
-            gh release upload "$TAG_NAME" --clobber --repo "$GITHUB_REPOSITORY" -- "${files[@]}"
-          elif [[ "${release_view_output,,}" == *"release not found"* || "${release_view_output,,}" == *"http 404"* || "${release_view_output,,}" == *"404 not found"* ]]; then
-            gh release create "$TAG_NAME" --title "$TAG_NAME" --generate-notes --verify-tag --repo "$GITHUB_REPOSITORY" -- "${files[@]}"
+            release_action="기존 릴리스 산출물·노트 갱신 (--clobber)"
+            gh release upload "$tag_name" --clobber --repo "$GITHUB_REPOSITORY" -- "${release_files[@]}"
+
+            existing_assets="$(gh release view "$tag_name" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+            while IFS= read -r existing_asset; do
+              [ -z "$existing_asset" ] && continue
+              if ! grep -Fqx -- "$existing_asset" "$staged_names_file"; then
+                gh release delete-asset "$tag_name" "$existing_asset" --yes --repo "$GITHUB_REPOSITORY"
+              fi
+            done <<< "$existing_assets"
+
+            existing_body="$(gh release view "$tag_name" --repo "$GITHUB_REPOSITORY" --json body --jq '.body')"
+            preserved_tail=""
+            if [[ "$existing_body" == *"<!-- release-metadata:start -->"* && "$existing_body" == *"<!-- release-metadata:end -->"* ]]; then
+              preserved_tail="${existing_body#*<!-- release-metadata:end -->}"
+            elif [ -n "$existing_body" ]; then
+              preserved_tail="$existing_body"
+            fi
+            while [[ "$preserved_tail" == $'\r'* || "$preserved_tail" == $'\n'* ]]; do
+              preserved_tail="${preserved_tail#?}"
+            done
+            cp "$notes_file" "$merged_notes_file"
+            if [ -n "$preserved_tail" ]; then
+              printf '\n%s\n' "$preserved_tail" >> "$merged_notes_file"
+            fi
+            gh release edit "$tag_name" --notes-file "$merged_notes_file" --repo "$GITHUB_REPOSITORY"
+          elif printf '%s\n' "$release_view_output" | grep -qiE 'release not found|http 404|404 not found'; then
+            release_action="신규 릴리스 생성"
+            create_args=(
+              "$tag_name"
+              --title "$tag_name"
+              --notes-file "$notes_file"
+              --generate-notes
+              --repo "$GITHUB_REPOSITORY"
+            )
+            if [ "$use_verify_tag" = "true" ] || [ "$tag_exists" = "true" ]; then
+              create_args+=(--verify-tag)
+            else
+              create_args+=(--target "$GITHUB_SHA")
+            fi
+            gh release create "${create_args[@]}" -- "${release_files[@]}"
           else
             printf '%s\n' "$release_view_output" >&2
             echo "::error::GitHub Release 조회에 실패했습니다 (exit=${release_view_status})."
             exit 1
           fi
+
+          release_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${tag_name}"
+          sums_line="$(sha256sum release-assets/SHA256SUMS.txt)"
+          sums_sha256="${sums_line%% *}"
+          # shellcheck disable=SC2016
+          {
+            printf '## GitHub Release 요약\n\n'
+            printf '| 항목 | 값 |\n'
+            printf '| --- | --- |\n'
+            printf '| 태그 | [`%s`](%s) |\n' "$tag_name" "$release_url"
+            printf '| 작업 | %s |\n' "$release_action"
+            printf '| 커밋 | `%s` (`%s`) |\n' "$short_sha" "$GITHUB_SHA"
+            printf '| Android | %s |\n' "$android_status_label"
+            printf '| iOS | %s |\n' "$ios_status_label"
+            printf '| 워크플로 실행 | [Actions Run](%s) |\n\n' "$run_url"
+            printf '### 릴리스 산출물 및 체크섬\n\n'
+            printf '| 파일 | SHA-256 |\n'
+            printf '| --- | --- |\n'
+            while IFS= read -r checksum_line; do
+              asset_hash="${checksum_line%% *}"
+              asset_name="${checksum_line#*  }"
+              printf '| `%s` | `%s` |\n' "$asset_name" "$asset_hash"
+            done < release-assets/SHA256SUMS.txt
+            printf '| `SHA256SUMS.txt` | `%s` |\n' "$sums_sha256"
+          } >> "$GITHUB_STEP_SUMMARY"
