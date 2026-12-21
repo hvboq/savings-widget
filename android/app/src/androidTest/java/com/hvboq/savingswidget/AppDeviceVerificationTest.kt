@@ -128,6 +128,7 @@ class AppDeviceVerificationTest {
         val appInfo = pm.getApplicationInfo(pkg, 0)
         assertEquals(37, appInfo.targetSdkVersion)
         assertEquals(0, appInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP)
+        assertEquals(0, appInfo.flags and ApplicationInfo.FLAG_USES_CLEARTEXT_TRAFFIC)
         val mainActivityName = MainActivity::class.java.name
 
         for (uri in listOf(
