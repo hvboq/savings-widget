@@ -112,8 +112,14 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
-          version_name="${INPUT_VERSION_NAME:-}"
-          if [ -z "$version_name" ] && { [ "$EVENT_NAME" = "push" ] || { [ "$REF_TYPE" = "tag" ] && [[ "$REF" == refs/tags/v* ]]; }; }; then
+          version_name=""
+          if [ -n "${INPUT_VERSION_NAME:-}" ]; then
+            version_name="${INPUT_VERSION_NAME#v}"
+            if [ -z "$version_name" ]; then
+              echo "::error::유효하지 않은 version_name 형식입니다. (단독 'v'는 허용되지 않습니다)"
+              exit 1
+            fi
+          elif [ "$EVENT_NAME" = "push" ] || { [ "$REF_TYPE" = "tag" ] && [[ "$REF" == refs/tags/v* ]]; }; then
             version_name="${REF_NAME#v}"
           fi
           if [ -n "$version_name" ]; then
@@ -134,8 +140,8 @@ jobs:
             fi
             if [ "$REF_TYPE" = "tag" ] && [[ "$REF" == refs/tags/v* ]]; then
               release_tag="$REF_NAME"
-            elif [ -n "${INPUT_VERSION_NAME:-}" ]; then
-              release_tag="v${INPUT_VERSION_NAME#v}"
+            elif [ -n "$version_name" ]; then
+              release_tag="v${version_name}"
             else
               echo "::error::publish_release=true 사용 시 v* 태그에서 실행하거나 version_name을 지정해야 합니다."
               exit 1
@@ -145,57 +151,7 @@ jobs:
               exit 1
             fi
 
-            encoded_tag="${release_tag//+/%2B}"
-            tag_ref_jq='(if type == "array" then .[] else . end) | "\(.ref) \(.object.type) \(.object.sha)"'
-            set +e
-            tag_ref_output="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${encoded_tag}" --jq "$tag_ref_jq" 2>&1)"
-            tag_ref_status=$?
-            set -e
-
-            tag_exists=false
-            tag_obj_type=""
-            tag_obj_sha=""
-            if [ "$tag_ref_status" -eq 0 ]; then
-              while IFS=' ' read -r ref_path obj_type obj_sha; do
-                if [ "$ref_path" = "refs/tags/${release_tag}" ]; then
-                  tag_exists=true
-                  tag_obj_type="$obj_type"
-                  tag_obj_sha="$obj_sha"
-                  break
-                fi
-              done <<< "$tag_ref_output"
-            elif printf '%s\n' "$tag_ref_output" | grep -qiE 'http 404|404 not found|"status"[[:space:]]*:[[:space:]]*"404"'; then
-              tag_exists=false
-            else
-              printf '%s\n' "$tag_ref_output" >&2
-              echo "::error::원격 태그(${release_tag}) 조회에 실패했습니다 (exit=${tag_ref_status})."
-              exit 1
-            fi
-
-            if [ "$tag_exists" = "true" ]; then
-              deref_hops=0
-              while [ "$tag_obj_type" = "tag" ]; do
-                deref_hops=$((deref_hops + 1))
-                if [ "$deref_hops" -gt 5 ]; then
-                  echo "::error::원격 태그(${release_tag})의 annotated tag 중첩 한도를 초과했습니다."
-                  exit 1
-                fi
-                if ! [[ "$tag_obj_sha" =~ ^[0-9a-f]{40}$ ]]; then
-                  echo "::error::원격 태그(${release_tag})의 SHA 형식이 유효하지 않습니다: ${tag_obj_sha}"
-                  exit 1
-                fi
-                tag_obj_output="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${tag_obj_sha}" --jq '"\(.object.type) \(.object.sha)"')"
-                IFS=' ' read -r tag_obj_type tag_obj_sha <<< "$tag_obj_output"
-              done
-              if [ "$tag_obj_type" != "commit" ] || ! [[ "$tag_obj_sha" =~ ^[0-9a-f]{40}$ ]]; then
-                echo "::error::원격 태그(${release_tag})가 유효한 커밋을 가리키지 않습니다 (${tag_obj_type} ${tag_obj_sha})."
-                exit 1
-              fi
-              if [ "$tag_obj_sha" != "$GITHUB_SHA" ]; then
-                echo "::error::원격 태그 ${release_tag}이(가) 현재 커밋(${GITHUB_SHA})이 아닌 다른 커밋(${tag_obj_sha})을 가리키고 있습니다."
-                exit 1
-              fi
-            fi
+            "${GITHUB_WORKSPACE}/.github/scripts/check-release-tag.sh" "$release_tag" "$GITHUB_SHA" >/dev/null
           fi
 
           build_number="${INPUT_BUILD_NUMBER:-$RUN_NUMBER}"
@@ -395,8 +351,14 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
-          version_name="${INPUT_VERSION_NAME:-}"
-          if [ -z "$version_name" ] && { [ "$EVENT_NAME" = "push" ] || { [ "$REF_TYPE" = "tag" ] && [[ "$REF" == refs/tags/v* ]]; }; }; then
+          version_name=""
+          if [ -n "${INPUT_VERSION_NAME:-}" ]; then
+            version_name="${INPUT_VERSION_NAME#v}"
+            if [ -z "$version_name" ]; then
+              echo "::error::유효하지 않은 version_name 형식입니다. (단독 'v'는 허용되지 않습니다)"
+              exit 1
+            fi
+          elif [ "$EVENT_NAME" = "push" ] || { [ "$REF_TYPE" = "tag" ] && [[ "$REF" == refs/tags/v* ]]; }; then
             version_name="${REF_NAME#v}"
           fi
           if [ -n "$version_name" ]; then
@@ -417,8 +379,8 @@ jobs:
             fi
             if [ "$REF_TYPE" = "tag" ] && [[ "$REF" == refs/tags/v* ]]; then
               release_tag="$REF_NAME"
-            elif [ -n "${INPUT_VERSION_NAME:-}" ]; then
-              release_tag="v${INPUT_VERSION_NAME#v}"
+            elif [ -n "$version_name" ]; then
+              release_tag="v${version_name}"
             else
               echo "::error::publish_release=true 사용 시 v* 태그에서 실행하거나 version_name을 지정해야 합니다."
               exit 1
@@ -428,57 +390,7 @@ jobs:
               exit 1
             fi
 
-            encoded_tag="${release_tag//+/%2B}"
-            tag_ref_jq='(if type == "array" then .[] else . end) | "\(.ref) \(.object.type) \(.object.sha)"'
-            set +e
-            tag_ref_output="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${encoded_tag}" --jq "$tag_ref_jq" 2>&1)"
-            tag_ref_status=$?
-            set -e
-
-            tag_exists=false
-            tag_obj_type=""
-            tag_obj_sha=""
-            if [ "$tag_ref_status" -eq 0 ]; then
-              while IFS=' ' read -r ref_path obj_type obj_sha; do
-                if [ "$ref_path" = "refs/tags/${release_tag}" ]; then
-                  tag_exists=true
-                  tag_obj_type="$obj_type"
-                  tag_obj_sha="$obj_sha"
-                  break
-                fi
-              done <<< "$tag_ref_output"
-            elif printf '%s\n' "$tag_ref_output" | grep -qiE 'http 404|404 not found|"status"[[:space:]]*:[[:space:]]*"404"'; then
-              tag_exists=false
-            else
-              printf '%s\n' "$tag_ref_output" >&2
-              echo "::error::원격 태그(${release_tag}) 조회에 실패했습니다 (exit=${tag_ref_status})."
-              exit 1
-            fi
-
-            if [ "$tag_exists" = "true" ]; then
-              deref_hops=0
-              while [ "$tag_obj_type" = "tag" ]; do
-                deref_hops=$((deref_hops + 1))
-                if [ "$deref_hops" -gt 5 ]; then
-                  echo "::error::원격 태그(${release_tag})의 annotated tag 중첩 한도를 초과했습니다."
-                  exit 1
-                fi
-                if ! [[ "$tag_obj_sha" =~ ^[0-9a-f]{40}$ ]]; then
-                  echo "::error::원격 태그(${release_tag})의 SHA 형식이 유효하지 않습니다: ${tag_obj_sha}"
-                  exit 1
-                fi
-                tag_obj_output="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${tag_obj_sha}" --jq '"\(.object.type) \(.object.sha)"')"
-                IFS=' ' read -r tag_obj_type tag_obj_sha <<< "$tag_obj_output"
-              done
-              if [ "$tag_obj_type" != "commit" ] || ! [[ "$tag_obj_sha" =~ ^[0-9a-f]{40}$ ]]; then
-                echo "::error::원격 태그(${release_tag})가 유효한 커밋을 가리키지 않습니다 (${tag_obj_type} ${tag_obj_sha})."
-                exit 1
-              fi
-              if [ "$tag_obj_sha" != "$GITHUB_SHA" ]; then
-                echo "::error::원격 태그 ${release_tag}이(가) 현재 커밋(${GITHUB_SHA})이 아닌 다른 커밋(${tag_obj_sha})을 가리키고 있습니다."
-                exit 1
-              fi
-            fi
+            "${GITHUB_WORKSPACE}/.github/scripts/check-release-tag.sh" "$release_tag" "$GITHUB_SHA" >/dev/null
           fi
 
           build_number="${INPUT_BUILD_NUMBER:-$RUN_NUMBER}"
@@ -704,6 +616,12 @@ jobs:
             sha256sum -c SHA256SUMS.txt
           )
 
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+          sparse-checkout-cone-mode: false
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -736,16 +654,29 @@ jobs:
             exit 1
           fi
 
+          version_name=""
+          if [ -n "${INPUT_VERSION_NAME:-}" ]; then
+            version_name="${INPUT_VERSION_NAME#v}"
+            if [ -z "$version_name" ]; then
+              echo "::error::유효하지 않은 version_name 형식입니다. (단독 'v'는 허용되지 않습니다)"
+              exit 1
+            fi
+            if ! [[ "$version_name" =~ ^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$ ]] || [[ "$version_name" == *".."* ]]; then
+              echo "::error::유효하지 않은 version_name 형식입니다. (최대 64자, 영숫자로 시작하며 '..' 없는 [0-9A-Za-z._+-] 만 허용)"
+              exit 1
+            fi
+          fi
+
           use_verify_tag=false
           if [ "$REF_TYPE" = "tag" ] && [[ "$REF" == refs/tags/v* ]]; then
             tag_name="$REF_NAME"
             use_verify_tag=true
           elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            if [ -z "${INPUT_VERSION_NAME:-}" ]; then
+            if [ -z "$version_name" ]; then
               echo "::error::publish_release=true 사용 시 v* 태그에서 실행하거나 version_name을 지정해야 합니다."
               exit 1
             fi
-            tag_name="v${INPUT_VERSION_NAME#v}"
+            tag_name="v${version_name}"
           else
             echo "::error::릴리스 태그를 결정할 수 없습니다."
             exit 1
@@ -756,56 +687,13 @@ jobs:
             exit 1
           fi
 
-          encoded_tag="${tag_name//+/%2B}"
-          tag_ref_jq='(if type == "array" then .[] else . end) | "\(.ref) \(.object.type) \(.object.sha)"'
-          set +e
-          tag_ref_output="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${encoded_tag}" --jq "$tag_ref_jq" 2>&1)"
-          tag_ref_status=$?
-          set -e
-
+          tag_check_output="$("${GITHUB_WORKSPACE}/.github/scripts/check-release-tag.sh" "$tag_name" "$GITHUB_SHA")"
           tag_exists=false
-          tag_obj_type=""
-          tag_obj_sha=""
-          if [ "$tag_ref_status" -eq 0 ]; then
-            while IFS=' ' read -r ref_path obj_type obj_sha; do
-              if [ "$ref_path" = "refs/tags/${tag_name}" ]; then
-                tag_exists=true
-                tag_obj_type="$obj_type"
-                tag_obj_sha="$obj_sha"
-                break
-              fi
-            done <<< "$tag_ref_output"
-          elif printf '%s\n' "$tag_ref_output" | grep -qiE 'http 404|404 not found|"status"[[:space:]]*:[[:space:]]*"404"'; then
-            tag_exists=false
-          else
-            printf '%s\n' "$tag_ref_output" >&2
-            echo "::error::원격 태그(${tag_name}) 조회에 실패했습니다 (exit=${tag_ref_status})."
+          if [ "$tag_check_output" = "exists=true" ]; then
+            tag_exists=true
+          elif [ "$tag_check_output" != "exists=false" ]; then
+            echo "::error::원격 태그 확인 결과가 올바르지 않습니다: ${tag_check_output}"
             exit 1
-          fi
-
-          if [ "$tag_exists" = "true" ]; then
-            deref_hops=0
-            while [ "$tag_obj_type" = "tag" ]; do
-              deref_hops=$((deref_hops + 1))
-              if [ "$deref_hops" -gt 5 ]; then
-                echo "::error::원격 태그(${tag_name})의 annotated tag 중첩 한도를 초과했습니다."
-                exit 1
-              fi
-              if ! [[ "$tag_obj_sha" =~ ^[0-9a-f]{40}$ ]]; then
-                echo "::error::원격 태그(${tag_name})의 SHA 형식이 유효하지 않습니다: ${tag_obj_sha}"
-                exit 1
-              fi
-              tag_obj_output="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${tag_obj_sha}" --jq '"\(.object.type) \(.object.sha)"')"
-              IFS=' ' read -r tag_obj_type tag_obj_sha <<< "$tag_obj_output"
-            done
-            if [ "$tag_obj_type" != "commit" ] || ! [[ "$tag_obj_sha" =~ ^[0-9a-f]{40}$ ]]; then
-              echo "::error::원격 태그(${tag_name})가 유효한 커밋을 가리키지 않습니다 (${tag_obj_type} ${tag_obj_sha})."
-              exit 1
-            fi
-            if [ "$tag_obj_sha" != "$GITHUB_SHA" ]; then
-              echo "::error::원격 태그 ${tag_name}이(가) 현재 커밋(${GITHUB_SHA})이 아닌 다른 커밋(${tag_obj_sha})을 가리키고 있습니다."
-              exit 1
-            fi
           fi
 
           release_files=()
@@ -893,19 +781,43 @@ jobs:
             done <<< "$existing_assets"
 
             existing_body="$(gh release view "$tag_name" --repo "$GITHUB_REPOSITORY" --json body --jq '.body')"
+            start_marker='<!-- release-metadata:start -->'
+            end_marker='<!-- release-metadata:end -->'
+            preserved_head=""
             preserved_tail=""
-            if [[ "$existing_body" == *"<!-- release-metadata:start -->"* && "$existing_body" == *"<!-- release-metadata:end -->"* ]]; then
-              preserved_tail="${existing_body#*<!-- release-metadata:end -->}"
+            has_valid_markers=false
+            if [[ "$existing_body" == *"$start_marker"* && "$existing_body" == *"$end_marker"* ]]; then
+              before_start="${existing_body%%"$start_marker"*}"
+              before_end="${existing_body%%"$end_marker"*}"
+              if [ "${#before_start}" -lt "${#before_end}" ]; then
+                has_valid_markers=true
+              fi
+            fi
+            if [ "$has_valid_markers" = "true" ]; then
+              preserved_head="${existing_body%%"$start_marker"*}"
+              after_start="${existing_body#*"$start_marker"}"
+              preserved_tail="${after_start#*"$end_marker"}"
             elif [ -n "$existing_body" ]; then
               preserved_tail="$existing_body"
             fi
+            while [[ "$preserved_head" == *$'\r' || "$preserved_head" == *$'\n' ]]; do
+              preserved_head="${preserved_head%?}"
+            done
             while [[ "$preserved_tail" == $'\r'* || "$preserved_tail" == $'\n'* ]]; do
               preserved_tail="${preserved_tail#?}"
             done
-            cp "$notes_file" "$merged_notes_file"
-            if [ -n "$preserved_tail" ]; then
-              printf '\n%s\n' "$preserved_tail" >> "$merged_notes_file"
-            fi
+            while [[ "$preserved_tail" == *$'\r' || "$preserved_tail" == *$'\n' ]]; do
+              preserved_tail="${preserved_tail%?}"
+            done
+            {
+              if [ -n "$preserved_head" ]; then
+                printf '%s\n\n' "$preserved_head"
+              fi
+              cat "$notes_file"
+              if [ -n "$preserved_tail" ]; then
+                printf '\n%s\n' "$preserved_tail"
+              fi
+            } > "$merged_notes_file"
             gh release edit "$tag_name" --notes-file "$merged_notes_file" --repo "$GITHUB_REPOSITORY"
           elif printf '%s\n' "$release_view_output" | grep -qiE 'release not found|http 404|404 not found'; then
             release_action="신규 릴리스 생성"
