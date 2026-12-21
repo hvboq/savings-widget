@@ -26,6 +26,16 @@ xcuserdata/
 *.xcarchive
 *.xcarchive.zip
 
+# Secrets / Credentials
+.env
+.env.*
+!.env.example
+*.pfx
+*.pem
+*.key
+play-key.json
+*service-account*.json
+
 # Fastlane
 **/fastlane/report.xml
 **/fastlane/Preview.html
