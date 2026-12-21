@@ -71,8 +71,8 @@ jobs:
       - name: Validate shell scripts
         run: |
           set -euo pipefail
-          bash -n android/scripts/widget-snapshots.sh ios/scripts/install-ci-xcodegen.sh
-          shellcheck android/scripts/widget-snapshots.sh ios/scripts/install-ci-xcodegen.sh
+          bash -n .github/scripts/check-release-tag.sh android/scripts/widget-snapshots.sh ios/scripts/install-ci-xcodegen.sh
+          shellcheck .github/scripts/check-release-tag.sh android/scripts/widget-snapshots.sh ios/scripts/install-ci-xcodegen.sh
 
       - name: Run actionlint
         run: |
