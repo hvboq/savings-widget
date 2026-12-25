@@ -169,13 +169,14 @@ struct SavingsEditView: View {
     private let initialHousingHasMaturity: Bool?
     @State private var isExisting: Bool
     let today: CalendarDate
-    let onSave: (Savings) -> Void
-    let onDelete: () -> Void
+    let onSave: (Savings) -> Bool
+    let onDelete: () -> Bool
     @Environment(\.dismiss) private var dismiss
     @State private var draft: Savings
     @State private var rateText: String
     @State private var size = PreviewSize.medium
     @State private var confirmDelete = false
+    @State private var persistenceError: String?
     @State private var presetsSkipped: Bool
     @State private var userEditedTaxType: Bool
     @FocusState private var rateFocused: Bool
@@ -389,7 +390,7 @@ struct SavingsEditView: View {
         }
     }
 
-    init(item: Savings, existing: Bool, today: CalendarDate, onSave: @escaping (Savings) -> Void, onDelete: @escaping () -> Void) {
+    init(item: Savings, existing: Bool, today: CalendarDate, onSave: @escaping (Savings) -> Bool, onDelete: @escaping () -> Bool) {
         let sanitizedName = Savings.sanitizeDisplayText(item.name)
         deletionName = sanitizedName.isEmpty ? "적금" : sanitizedName
         _isExisting = State(initialValue: existing)
@@ -825,15 +826,29 @@ struct SavingsEditView: View {
                         Self.rebaseDraftIfNeeded(&saved, to: saveDate)
                         let name = Savings.sanitizeDisplayText(draft.name)
                         saved.name = name.isEmpty ? "적금" : name
-                        onSave(saved)
+                        if !onSave(saved) {
+                            persistenceError = "저장하지 못했어요"
+                        }
                     }
                     .disabled(!canSave)
                 }
             }
             .alert("적금을 삭제할까요?", isPresented: $confirmDelete) {
-                Button("삭제", role: .destructive, action: onDelete)
+                Button("삭제", role: .destructive) {
+                    if !onDelete() {
+                        persistenceError = "삭제하지 못했어요"
+                    }
+                }
                 Button("취소", role: .cancel) {}
             } message: { Text("‘\(deletionName)’의 적금 기록이 삭제돼요.") }
+            .alert(
+                persistenceError ?? "",
+                isPresented: Binding(get: { persistenceError != nil }, set: { if !$0 { persistenceError = nil } })
+            ) {
+                Button("확인", role: .cancel) {}
+            } message: {
+                Text("잠시 후 다시 시도해 주세요.")
+            }
             .onChange(of: today) { _, day in
                 Self.rebaseDraftIfNeeded(&draft, to: day)
             }

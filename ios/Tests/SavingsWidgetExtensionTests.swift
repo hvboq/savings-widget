@@ -417,4 +417,23 @@ final class SavingsWidgetExtensionTests: XCTestCase {
         XCTAssertEqual(WidgetSavingsRecord(onlyBidi, today: today).name, "내 적금")
         XCTAssertEqual(SavingsWidgetSupport.inlineSummary(for: WidgetSavingsRecord(onlyBidi, today: today)), "내 적금 · 1,100만원 · D-37")
     }
+
+    func testTransientUnavailableRefreshUsesShortRetryInterval() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Seoul"))
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-04T12:20:00+09:00"))
+        XCTAssertEqual(SavingsWidgetSupport.transientRetryInterval, 300)
+        XCTAssertEqual(
+            SavingsWidgetSupport.nextRefreshDate(after: now, temporarilyUnavailable: true, in: calendar),
+            now.addingTimeInterval(300)
+        )
+        XCTAssertEqual(
+            SavingsWidgetSupport.nextRefreshDate(after: now, temporarilyUnavailable: false, in: calendar),
+            SavingsWidgetSupport.nextMidnightRefreshDate(after: now, in: calendar)
+        )
+        XCTAssertTrue(
+            SavingsWidgetSupport.nextRefreshDate(after: Date(timeIntervalSince1970: .nan), temporarilyUnavailable: true, in: calendar)
+                .timeIntervalSinceReferenceDate.isFinite
+        )
+    }
 }

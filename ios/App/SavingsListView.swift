@@ -8,6 +8,7 @@ struct SavingsListView: View {
     @State private var sortOrder = SavingsSortOrder.stored
     @State private var editor: Savings?
     @State private var deletion: Savings?
+    @State private var persistenceError: String?
     @State private var saves = 0
     @State private var deletes = 0
     @State private var pendingDeepLinkTask: Task<Void, Never>?
@@ -178,26 +179,42 @@ struct SavingsListView: View {
             .sheet(item: $editor) { item in
                 SavingsEditView(item: item, existing: store.items.contains { $0.id == item.id }, today: today,
                                 onSave: { saved in
-                                    let refreshedToday = max(CalendarDate.today, saved.currentAmountDate)
+                                    guard store.upsert(saved) else { return false }
+                                    let refreshedToday = CalendarDate.today
                                     today = refreshedToday
-                                    store.upsert(saved)
                                     if filter != .all {
                                         filter = SavingsCalculator.status(saved, refreshedToday).isMatured ? .matured : .active
                                     }
                                     saves += 1
                                     editor = nil
+                                    return true
                                 }, onDelete: {
-                                    store.delete(id: item.id)
+                                    guard store.delete(id: item.id) else { return false }
                                     deletes += 1
                                     editor = nil
+                                    return true
                                 })
                     .id(item.id)
             }
             .alert("적금을 삭제할까요?", isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
                    presenting: deletion) { item in
-                Button("삭제", role: .destructive) { store.delete(id: item.id); deletes += 1 }
+                Button("삭제", role: .destructive) {
+                    if store.delete(id: item.id) {
+                        deletes += 1
+                    } else {
+                        persistenceError = "삭제하지 못했어요"
+                    }
+                }
                 Button("취소", role: .cancel) {}
             } message: { Text("‘\(Self.deletionDisplayName(for: $0))’의 적금 기록이 삭제돼요.") }
+            .alert(
+                persistenceError ?? "",
+                isPresented: Binding(get: { persistenceError != nil }, set: { if !$0 { persistenceError = nil } })
+            ) {
+                Button("확인", role: .cancel) {}
+            } message: {
+                Text("잠시 후 다시 시도해 주세요.")
+            }
         }
         .onOpenURL { url in
             guard SavingsDeepLink(url: url) != nil else { return }

@@ -1,7 +1,15 @@
 import SwiftUI
 import WidgetKit
 
-func dailySavingsTimeline<Entry: TimelineEntry>(from now: Date, entry: (Date) -> Entry) -> Timeline<Entry> {
+func dailySavingsTimeline<Entry: TimelineEntry>(
+    from now: Date,
+    temporarilyUnavailable: Bool = false,
+    entry: (Date) -> Entry
+) -> Timeline<Entry> {
+    if temporarilyUnavailable {
+        let retry = SavingsWidgetSupport.nextRefreshDate(after: now, temporarilyUnavailable: true)
+        return Timeline(entries: [entry(now)], policy: .after(retry))
+    }
     let next = SavingsWidgetSupport.nextMidnightRefreshDate(after: now)
     return Timeline(entries: [entry(now), entry(next)], policy: .after(next))
 }

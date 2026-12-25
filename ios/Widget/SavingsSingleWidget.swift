@@ -19,18 +19,22 @@ struct SavingsEntry: TimelineEntry {
 private struct SingleProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> SavingsEntry { .sample() }
 
-    private func selected(_ intent: SelectSavingsIntent) -> Savings? {
-        SavingsWidgetSupport.resolveSavings(selectedID: intent.savings?.id, items: SavingsStore.loadAll())
+    private func loadSelected(_ intent: SelectSavingsIntent) -> (savings: Savings?, isTemporarilyUnavailable: Bool) {
+        let result = SavingsStore.loadAllForWidget()
+        return (SavingsWidgetSupport.resolveSavings(selectedID: intent.savings?.id, items: result.items), result.isTemporarilyUnavailable)
     }
 
     func snapshot(for configuration: SelectSavingsIntent, in context: Context) async -> SavingsEntry {
-        let savings = selected(configuration)
-        return context.isPreview && savings == nil ? .sample() : SavingsEntry(date: .now, savings: savings)
+        let result = loadSelected(configuration)
+        return context.isPreview && result.savings == nil ? .sample() : SavingsEntry(date: .now, savings: result.savings)
     }
 
     func timeline(for configuration: SelectSavingsIntent, in context: Context) async -> Timeline<SavingsEntry> {
-        let savings = selected(configuration)
-        return dailySavingsTimeline(from: .now) { SavingsEntry(date: $0, savings: savings) }
+        let result = loadSelected(configuration)
+        return dailySavingsTimeline(
+            from: .now,
+            temporarilyUnavailable: result.isTemporarilyUnavailable
+        ) { SavingsEntry(date: $0, savings: result.savings) }
     }
 }
 
