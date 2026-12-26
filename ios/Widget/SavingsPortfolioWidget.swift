@@ -25,8 +25,9 @@ private struct PortfolioProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<PortfolioEntry>) -> Void) {
-        let items = SavingsStore.loadAll()
-        completion(dailySavingsTimeline(from: .now) { PortfolioEntry(date: $0, items: items) })
+        let result = SavingsStore.loadAllForWidget()
+        let items = result.items
+        completion(dailySavingsTimeline(from: .now, temporarilyUnavailable: result.isTemporarilyUnavailable) { PortfolioEntry(date: $0, items: items) })
     }
 }
 

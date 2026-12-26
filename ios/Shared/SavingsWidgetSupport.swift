@@ -84,6 +84,8 @@ enum SavingsWidgetSupport {
         return items.first
     }
 
+    static let transientRetryInterval: TimeInterval = 300
+
     static func nextMidnightRefreshDate(after date: Date, in calendar: Calendar = .current) -> Date {
         guard date.timeIntervalSinceReferenceDate.isFinite,
               let interval = calendar.dateInterval(of: .day, for: date) else {
@@ -91,6 +93,14 @@ enum SavingsWidgetSupport {
             return base.addingTimeInterval(86_400)
         }
         return interval.end.addingTimeInterval(60)
+    }
+
+    static func nextRefreshDate(after date: Date, temporarilyUnavailable: Bool, in calendar: Calendar = .current) -> Date {
+        let base = date.timeIntervalSinceReferenceDate.isFinite ? date : Date()
+        if temporarilyUnavailable {
+            return base.addingTimeInterval(transientRetryInterval)
+        }
+        return nextMidnightRefreshDate(after: base, in: calendar)
     }
 
     private static func percentEncodePathSegment(_ segment: String) -> String {

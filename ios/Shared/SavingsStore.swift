@@ -42,6 +42,23 @@ final class SavingsStore {
         case nonString(Data)
     }
 
+    enum LoadResult: Equatable, Sendable {
+        case loaded([Savings])
+        case temporarilyUnavailable
+
+        var items: [Savings] {
+            switch self {
+            case .loaded(let items): items
+            case .temporarilyUnavailable: []
+            }
+        }
+
+        var isTemporarilyUnavailable: Bool {
+            if case .temporarilyUnavailable = self { return true }
+            return false
+        }
+    }
+
     private let backend: Backend
     private(set) var items: [Savings]
 
@@ -93,14 +110,18 @@ final class SavingsStore {
     }
 
     nonisolated static func loadAll() -> [Savings] {
+        loadAllForWidget().items
+    }
+
+    nonisolated static func loadAllForWidget() -> LoadResult {
         if let location = defaultStorageLocation() {
-            return loadAll(
+            return loadResult(
                 storageURL: location.storageURL,
                 baseRoot: location.baseRoot,
                 legacyDefaults: UserDefaults(suiteName: suiteName)
             )
         }
-        return loadAll(defaults: UserDefaults(suiteName: suiteName) ?? .standard)
+        return .loaded(loadAll(defaults: UserDefaults(suiteName: suiteName) ?? .standard))
     }
 
     nonisolated static func loadAll(defaults: UserDefaults) -> [Savings] {
@@ -111,15 +132,25 @@ final class SavingsStore {
         loadAll(storageURL: storageURL, baseRoot: customBaseRoot(for: storageURL), legacyDefaults: legacyDefaults)
     }
 
+    nonisolated static func loadAllForWidget(storageURL: URL, legacyDefaults: UserDefaults? = nil) -> LoadResult {
+        loadResult(storageURL: storageURL, baseRoot: customBaseRoot(for: storageURL), legacyDefaults: legacyDefaults)
+    }
+
     nonisolated private static func loadAll(storageURL: URL, baseRoot: URL, legacyDefaults: UserDefaults?) -> [Savings] {
+        loadResult(storageURL: storageURL, baseRoot: baseRoot, legacyDefaults: legacyDefaults).items
+    }
+
+    nonisolated private static func loadResult(storageURL: URL, baseRoot: URL, legacyDefaults: UserDefaults?) -> LoadResult {
         switch coordinateRead(storageURL: storageURL, baseRoot: baseRoot) {
         case .loaded(let loaded):
-            return loaded
+            return .loaded(loaded)
         case .missing:
-            guard case .valid(let legacyItems) = readLegacyState(legacyDefaults) else { return [] }
-            return legacyItems
-        case .corrupt, .oversized, .leafSymlink, .directorySymlink, .temporarilyUnavailable:
-            return []
+            guard case .valid(let legacyItems) = readLegacyState(legacyDefaults) else { return .loaded([]) }
+            return .loaded(legacyItems)
+        case .corrupt, .oversized, .leafSymlink, .directorySymlink:
+            return .loaded([])
+        case .temporarilyUnavailable:
+            return .temporarilyUnavailable
         }
     }
 
@@ -136,8 +167,9 @@ final class SavingsStore {
         }
     }
 
-    func upsert(_ item: Savings) {
-        guard item.hasValidMonetaryAmounts, item.interestRate.isFinite, item.interestRate >= 0, Savings.isValidID(item.id) else { return }
+    @discardableResult
+    func upsert(_ item: Savings) -> Bool {
+        guard item.hasValidMonetaryAmounts, item.interestRate.isFinite, item.interestRate >= 0, Savings.isValidID(item.id) else { return false }
         var sanitized = item
         sanitized.name = Savings.stripControlAndBidi(item.name)
 
@@ -145,38 +177,39 @@ final class SavingsStore {
         case .defaults(let defaults):
             let (existing, pendingBackup) = readDefaultsForWrite(defaults)
             let updated = Self.merging(sanitized, into: existing)
-            saveToDefaults(updated, defaults: defaults, pendingBackup: pendingBackup)
+            return saveToDefaults(updated, defaults: defaults, pendingBackup: pendingBackup)
         case .file(let storageURL, let baseRoot, let legacyDefaults):
-            if let updated = Self.coordinateUpsert(
+            guard let updated = Self.coordinateUpsert(
                 sanitized,
                 storageURL: storageURL,
                 baseRoot: baseRoot,
                 legacyDefaults: legacyDefaults
-            ) {
-                items = updated
-                WidgetCenter.shared.reloadAllTimelines()
-            }
+            ) else { return false }
+            items = updated
+            WidgetCenter.shared.reloadAllTimelines()
+            return true
         }
     }
 
-    func delete(id: String) {
+    @discardableResult
+    func delete(id: String) -> Bool {
         switch backend {
         case .defaults(let defaults):
             // 읽을 수 없는 데이터는 지울 항목도 알 수 없으므로 그대로 둔다.
-            guard let all = SavingsJson.decodeOrNil(defaults.string(forKey: Self.key)) else { return }
+            guard let all = SavingsJson.decodeOrNil(defaults.string(forKey: Self.key)) else { return false }
             let filtered = all.filter { $0.id != id }
-            guard filtered.count != all.count else { return }
-            saveToDefaults(filtered, defaults: defaults)
+            guard filtered.count != all.count else { return false }
+            return saveToDefaults(filtered, defaults: defaults)
         case .file(let storageURL, let baseRoot, let legacyDefaults):
-            if let updated = Self.coordinateDelete(
+            guard let updated = Self.coordinateDelete(
                 id: id,
                 storageURL: storageURL,
                 baseRoot: baseRoot,
                 legacyDefaults: legacyDefaults
-            ) {
-                items = updated
-                WidgetCenter.shared.reloadAllTimelines()
-            }
+            ) else { return false }
+            items = updated
+            WidgetCenter.shared.reloadAllTimelines()
+            return true
         }
     }
 
@@ -187,13 +220,15 @@ final class SavingsStore {
         return ([], raw)
     }
 
-    private func saveToDefaults(_ all: [Savings], defaults: UserDefaults, pendingBackup: String? = nil) {
+    @discardableResult
+    private func saveToDefaults(_ all: [Savings], defaults: UserDefaults, pendingBackup: String? = nil) -> Bool {
         let raw = SavingsJson.encode(all)
-        guard !raw.isEmpty else { return }
+        guard !raw.isEmpty else { return false }
         if let pendingBackup { defaults.set(pendingBackup, forKey: Self.backupKey) }
         defaults.set(raw, forKey: Self.key)
         items = all
         WidgetCenter.shared.reloadAllTimelines()
+        return true
     }
 
     // MARK: - Protected File Backend Helpers
