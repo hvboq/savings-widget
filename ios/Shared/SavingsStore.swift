@@ -239,6 +239,35 @@ final class SavingsStore {
         cappedBackupData(from: Data(raw.utf8))
     }
 
+    nonisolated private static func coordinateDirectoryAccess<T>(
+        storageURL: URL,
+        baseRoot: URL,
+        preflight: Bool = true,
+        failureResult: T,
+        _ body: () -> T
+    ) -> T {
+        let dirURL = storageURL.deletingLastPathComponent()
+        if preflight {
+            switch checkDirectories(baseRoot: baseRoot, dirURL: dirURL) {
+            case .symlink, .temporarilyUnavailable:
+                return failureResult
+            case .missing, .ok:
+                break
+            }
+        }
+        var coordinatorError: NSError?
+        var result = failureResult
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        // storageURL 대신 부모 디렉터리를 .forReplacing으로 조율해 리프·디렉터리 FIFO 및 TOCTOU 블로킹을 차단하고 직렬화를 유지한다.
+        coordinator.coordinate(writingItemAt: dirURL, options: .forReplacing, error: &coordinatorError) { _ in
+            result = body()
+        }
+        if coordinatorError != nil {
+            return failureResult
+        }
+        return result
+    }
+
     nonisolated private static func migrateIfNeededAndLoad(
         storageURL: URL,
         baseRoot: URL,
@@ -247,20 +276,16 @@ final class SavingsStore {
         guard let legacyDefaults, legacyDefaults.object(forKey: key) != nil else {
             return loadAll(storageURL: storageURL, baseRoot: baseRoot, legacyDefaults: legacyDefaults)
         }
-        var coordinatorError: NSError?
-        var result: [Savings] = []
-        let coordinator = NSFileCoordinator(filePresenter: nil)
-        coordinator.coordinate(writingItemAt: storageURL, options: .forReplacing, error: &coordinatorError) { _ in
+        return coordinateDirectoryAccess(storageURL: storageURL, baseRoot: baseRoot, failureResult: []) {
             switch readFileStateUnlocked(at: storageURL, baseRoot: baseRoot) {
             case .loaded(let existing):
-                result = existing
+                return existing
             case .missing:
                 switch readLegacyState(legacyDefaults) {
                 case .valid(let legacyItems):
                     let encoded = SavingsJson.encode(legacyItems)
                     guard !encoded.isEmpty else {
-                        result = []
-                        return
+                        return []
                     }
                     if atomicWriteUnlocked(
                         data: Data(encoded.utf8),
@@ -269,31 +294,36 @@ final class SavingsStore {
                     ) {
                         legacyDefaults.removeObject(forKey: key)
                     }
-                    result = legacyItems
+                    return legacyItems
                 case .corruptString, .nonString, .missing:
-                    result = []
+                    return []
                 }
             case .corrupt, .oversized, .leafSymlink, .directorySymlink, .temporarilyUnavailable:
-                result = []
+                return []
             }
         }
-        if coordinatorError != nil {
-            return []
-        }
-        return result
     }
 
     nonisolated private static func coordinateRead(storageURL: URL, baseRoot: URL) -> FileReadState {
-        var coordinatorError: NSError?
-        var state: FileReadState = .temporarilyUnavailable
-        let coordinator = NSFileCoordinator(filePresenter: nil)
-        coordinator.coordinate(readingItemAt: storageURL, options: [], error: &coordinatorError) { _ in
-            state = readFileStateUnlocked(at: storageURL, baseRoot: baseRoot)
-        }
-        if coordinatorError != nil {
+        let dirURL = storageURL.deletingLastPathComponent()
+        switch checkDirectories(baseRoot: baseRoot, dirURL: dirURL) {
+        case .missing:
+            return .missing
+        case .symlink:
+            return .directorySymlink
+        case .temporarilyUnavailable:
             return .temporarilyUnavailable
+        case .ok:
+            break
         }
-        return state
+        return coordinateDirectoryAccess(
+            storageURL: storageURL,
+            baseRoot: baseRoot,
+            preflight: false,
+            failureResult: .temporarilyUnavailable
+        ) {
+            readFileStateUnlocked(at: storageURL, baseRoot: baseRoot)
+        }
     }
 
     nonisolated private static func coordinateUpsert(
@@ -302,29 +332,26 @@ final class SavingsStore {
         baseRoot: URL,
         legacyDefaults: UserDefaults?
     ) -> [Savings]? {
-        var coordinatorError: NSError?
-        var committed: [Savings]?
-        let coordinator = NSFileCoordinator(filePresenter: nil)
-        coordinator.coordinate(writingItemAt: storageURL, options: .forReplacing, error: &coordinatorError) { _ in
+        coordinateDirectoryAccess(storageURL: storageURL, baseRoot: baseRoot, failureResult: nil) {
             let state = readFileStateUnlocked(at: storageURL, baseRoot: baseRoot)
             switch state {
             case .temporarilyUnavailable, .directorySymlink:
-                return
+                return nil
             case .loaded(let current):
                 let updated = merging(item, into: current)
                 let encoded = SavingsJson.encode(updated)
-                guard !encoded.isEmpty else { return }
-                guard atomicWriteUnlocked(data: Data(encoded.utf8), to: storageURL, baseRoot: baseRoot) else { return }
-                committed = updated
+                guard !encoded.isEmpty else { return nil }
+                guard atomicWriteUnlocked(data: Data(encoded.utf8), to: storageURL, baseRoot: baseRoot) else { return nil }
+                return updated
             case .corrupt(let rawBytes), .oversized(let rawBytes):
                 let updated = [item]
                 let encoded = SavingsJson.encode(updated)
-                guard !encoded.isEmpty else { return }
+                guard !encoded.isEmpty else { return nil }
                 if !writeBackupIfNeeded(data: rawBytes, storageURL: storageURL, baseRoot: baseRoot) {
-                    return
+                    return nil
                 }
-                guard atomicWriteUnlocked(data: Data(encoded.utf8), to: storageURL, baseRoot: baseRoot) else { return }
-                committed = updated
+                guard atomicWriteUnlocked(data: Data(encoded.utf8), to: storageURL, baseRoot: baseRoot) else { return nil }
+                return updated
             case .leafSymlink:
                 let legacyState = readLegacyState(legacyDefaults)
                 let updated: [Savings]
@@ -344,18 +371,18 @@ final class SavingsStore {
                     backupData = nil
                 }
                 let encoded = SavingsJson.encode(updated)
-                guard !encoded.isEmpty else { return }
+                guard !encoded.isEmpty else { return nil }
                 if let backupData, !writeBackupIfNeeded(data: backupData, storageURL: storageURL, baseRoot: baseRoot) {
-                    return
+                    return nil
                 }
                 // POSIX rename은 대상 파일을 따라가지 않고 리프 심볼릭 링크 자체를 정규 파일로 원자적 교체한다.
-                guard atomicWriteUnlocked(data: Data(encoded.utf8), to: storageURL, baseRoot: baseRoot) else { return }
+                guard atomicWriteUnlocked(data: Data(encoded.utf8), to: storageURL, baseRoot: baseRoot) else { return nil }
                 if case .missing = legacyState {
                     // no-op
                 } else {
                     legacyDefaults?.removeObject(forKey: key)
                 }
-                committed = updated
+                return updated
             case .missing:
                 let legacyState = readLegacyState(legacyDefaults)
                 let updated: [Savings]
@@ -380,21 +407,17 @@ final class SavingsStore {
                     shouldRemoveLegacy = true
                 }
                 let encoded = SavingsJson.encode(updated)
-                guard !encoded.isEmpty else { return }
+                guard !encoded.isEmpty else { return nil }
                 if let backupData, !writeBackupIfNeeded(data: backupData, storageURL: storageURL, baseRoot: baseRoot) {
-                    return
+                    return nil
                 }
-                guard atomicWriteUnlocked(data: Data(encoded.utf8), to: storageURL, baseRoot: baseRoot) else { return }
+                guard atomicWriteUnlocked(data: Data(encoded.utf8), to: storageURL, baseRoot: baseRoot) else { return nil }
                 if shouldRemoveLegacy {
                     legacyDefaults?.removeObject(forKey: key)
                 }
-                committed = updated
+                return updated
             }
         }
-        if coordinatorError != nil {
-            return nil
-        }
-        return committed
     }
 
     nonisolated private static func coordinateDelete(
@@ -403,35 +426,28 @@ final class SavingsStore {
         baseRoot: URL,
         legacyDefaults: UserDefaults?
     ) -> [Savings]? {
-        var coordinatorError: NSError?
-        var committed: [Savings]?
-        let coordinator = NSFileCoordinator(filePresenter: nil)
-        coordinator.coordinate(writingItemAt: storageURL, options: .forReplacing, error: &coordinatorError) { _ in
+        coordinateDirectoryAccess(storageURL: storageURL, baseRoot: baseRoot, failureResult: nil) {
             switch readFileStateUnlocked(at: storageURL, baseRoot: baseRoot) {
             case .loaded(let current):
                 let filtered = current.filter { $0.id != id }
-                guard filtered.count != current.count else { return }
+                guard filtered.count != current.count else { return nil }
                 let encoded = SavingsJson.encode(filtered)
-                guard !encoded.isEmpty else { return }
-                guard atomicWriteUnlocked(data: Data(encoded.utf8), to: storageURL, baseRoot: baseRoot) else { return }
-                committed = filtered
+                guard !encoded.isEmpty else { return nil }
+                guard atomicWriteUnlocked(data: Data(encoded.utf8), to: storageURL, baseRoot: baseRoot) else { return nil }
+                return filtered
             case .missing:
-                guard case .valid(let legacyItems) = readLegacyState(legacyDefaults) else { return }
+                guard case .valid(let legacyItems) = readLegacyState(legacyDefaults) else { return nil }
                 let filtered = legacyItems.filter { $0.id != id }
-                guard filtered.count != legacyItems.count else { return }
+                guard filtered.count != legacyItems.count else { return nil }
                 let encoded = SavingsJson.encode(filtered)
-                guard !encoded.isEmpty else { return }
-                guard atomicWriteUnlocked(data: Data(encoded.utf8), to: storageURL, baseRoot: baseRoot) else { return }
+                guard !encoded.isEmpty else { return nil }
+                guard atomicWriteUnlocked(data: Data(encoded.utf8), to: storageURL, baseRoot: baseRoot) else { return nil }
                 legacyDefaults?.removeObject(forKey: key)
-                committed = filtered
+                return filtered
             case .corrupt, .oversized, .leafSymlink, .directorySymlink, .temporarilyUnavailable:
-                return
+                return nil
             }
         }
-        if coordinatorError != nil {
-            return nil
-        }
-        return committed
     }
 
     nonisolated private static func writeBackupIfNeeded(data: Data, storageURL: URL, baseRoot: URL) -> Bool {
