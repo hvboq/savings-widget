@@ -665,5 +665,47 @@ final class SavingsCalculatorTests: XCTestCase {
 
         // 표시 문자열 정규화는 전각·줄바꿈방지 공백을 제거한다.
         XCTAssertEqual(Savings.sanitizeDisplayText("\u{3000}\u{00A0}"), "")
+
+        // RFC 8259 후행 쉼표(객체·배열) 및 이중 쉼표는 거부한다.
+        let singleJSON = String(SavingsJson.encode([savings]).dropFirst().dropLast())
+        let objectTrailingComma = "[\(String(singleJSON.dropLast())),}]"
+        let arrayTrailingComma = "[\(singleJSON),]"
+        let objectTrailingCommaWithWhitespace = "[\(String(singleJSON.dropLast())) , \n }]"
+        let arrayDoubleComma = "[\(singleJSON),,\(singleJSON)]"
+        for malformed in [objectTrailingComma, arrayTrailingComma, objectTrailingCommaWithWhitespace, arrayDoubleComma] {
+            XCTAssertFalse(SavingsJson.validateJsonStructure(malformed), malformed)
+            XCTAssertNil(SavingsJson.decodeOrNil(malformed), malformed)
+            XCTAssertTrue(SavingsJson.decode(malformed).isEmpty, malformed)
+        }
+        // 문자열 내부의 쉼표·닫는 괄호는 정상 허용한다.
+        var punctuated = savings
+        punctuated.name = "a,}b,]"
+        XCTAssertEqual(SavingsJson.decodeOrNil(SavingsJson.encode([punctuated])), [punctuated])
+
+        // 열거형 필드는 알 수 없는 문자열·null만 기본값으로 폴백하고, 비문자열 타입 불일치는 거부한다.
+        for (field, expected) in [("type", SavingsType.regular), ("freeDepositMode", FreeDepositMode.direct), ("taxType", TaxType.standard)] as [(String, Any)] {
+            var unknownStr = baseObject
+            unknownStr[field] = "future_value"
+            let unknownRaw = String(decoding: try JSONSerialization.data(withJSONObject: [unknownStr]), as: UTF8.self)
+            let decodedUnknown = try XCTUnwrap(SavingsJson.decodeOrNil(unknownRaw)?.first, field)
+            switch field {
+            case "type": XCTAssertEqual(decodedUnknown.type, expected as? SavingsType)
+            case "freeDepositMode": XCTAssertEqual(decodedUnknown.freeDepositMode, expected as? FreeDepositMode)
+            default: XCTAssertEqual(decodedUnknown.taxType, expected as? TaxType)
+            }
+
+            var nullObj = baseObject
+            nullObj[field] = NSNull()
+            let nullRaw = String(decoding: try JSONSerialization.data(withJSONObject: [nullObj]), as: UTF8.self)
+            XCTAssertNotNil(SavingsJson.decodeOrNil(nullRaw), field)
+
+            for badValue in [123, true, [], ["k": "v"]] as [Any] {
+                var badObj = baseObject
+                badObj[field] = badValue
+                let badRaw = String(decoding: try JSONSerialization.data(withJSONObject: [badObj]), as: UTF8.self)
+                XCTAssertNil(SavingsJson.decodeOrNil(badRaw), "\(field)=\(badValue)")
+                XCTAssertTrue(SavingsJson.decode(badRaw).isEmpty, "\(field)=\(badValue)")
+            }
+        }
     }
 }
