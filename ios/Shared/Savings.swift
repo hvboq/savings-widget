@@ -175,15 +175,28 @@ extension Savings {
         guard interestRate.isFinite, interestRate >= 0 else {
             throw DecodingError.dataCorruptedError(forKey: .interestRate, in: values, debugDescription: "Invalid interestRate")
         }
-        // 알 수 없는 유형·과세안 값(상위 버전 데이터)은 Android coerceInputValues와 같이 기본값으로 읽는다.
-        type = (try? values.decodeIfPresent(SavingsType.self, forKey: .type)) ?? .regular
-        freeDepositMode = (try? values.decodeIfPresent(FreeDepositMode.self, forKey: .freeDepositMode)) ?? .direct
-        taxType = (try? values.decodeIfPresent(TaxType.self, forKey: .taxType)) ?? .standard
+        // 알 수 없는 유형·과세안 문자열(상위 버전 데이터) 및 null은 Android coerceInputValues와 같이 기본값으로 읽고,
+        // 비문자열 타입 불일치(숫자·불리언·배열·객체)는 손상 데이터(DecodingError.typeMismatch)로 거부한다.
+        type = try Self.decodeEnumOrDefault(SavingsType.self, from: values, forKey: .type, default: .regular)
+        freeDepositMode = try Self.decodeEnumOrDefault(FreeDepositMode.self, from: values, forKey: .freeDepositMode, default: .direct)
+        taxType = try Self.decodeEnumOrDefault(TaxType.self, from: values, forKey: .taxType, default: .standard)
         hasMaturity = try values.decodeIfPresent(Bool.self, forKey: .hasMaturity) ?? true
         monthlyBenefit = try values.decodeIfPresent(Int64.self, forKey: .monthlyBenefit) ?? 0
         guard monthlyBenefit >= 0 else {
             throw DecodingError.dataCorruptedError(forKey: .monthlyBenefit, in: values, debugDescription: "Invalid monthlyBenefit")
         }
+    }
+
+    private static func decodeEnumOrDefault<T: RawRepresentable & Decodable>(
+        _ type: T.Type,
+        from values: KeyedDecodingContainer<CodingKeys>,
+        forKey key: CodingKeys,
+        default defaultValue: T
+    ) throws -> T where T.RawValue == String {
+        guard values.contains(key) else { return defaultValue }
+        if try values.decodeNil(forKey: key) { return defaultValue }
+        let raw = try values.decode(String.self, forKey: key)
+        return T(rawValue: raw) ?? defaultValue
     }
 
     func encode(to encoder: Encoder) throws {
@@ -235,6 +248,7 @@ enum SavingsJson {
         var finished = false
         var inDepth2Object = false
         var expectingKey = false
+        var awaitingValueAfterComma = false
         var seenKeys = Set<String>()
 
         while i < n {
@@ -246,6 +260,7 @@ enum SavingsJson {
             }
             switch b {
             case 0x22: // '"'
+                awaitingValueAfterComma = false
                 let readKey = inDepth2Object && depth == 2 && expectingKey
                 var keyBytes: [UInt8] = []
                 i += 1
@@ -309,6 +324,7 @@ enum SavingsJson {
                     expectingKey = false
                 }
             case 0x7B, 0x5B: // '{', '['
+                awaitingValueAfterComma = false
                 depth += 1
                 guard depth <= maxDepth else { return false }
                 let isObject = b == 0x7B
@@ -320,7 +336,7 @@ enum SavingsJson {
                 }
                 i += 1
             case 0x7D, 0x5D: // '}', ']'
-                guard depth > 0, isObjectAtDepth[depth] == (b == 0x7D) else { return false }
+                guard !awaitingValueAfterComma, depth > 0, isObjectAtDepth[depth] == (b == 0x7D) else { return false }
                 if depth == 2 && b == 0x7D {
                     inDepth2Object = false
                     expectingKey = false
@@ -330,11 +346,16 @@ enum SavingsJson {
                 if depth == 0 { finished = true }
                 i += 1
             case 0x2C: // ','
+                guard !awaitingValueAfterComma else { return false }
+                awaitingValueAfterComma = true
                 if inDepth2Object && depth == 2 {
                     expectingKey = true
                 }
                 i += 1
             default:
+                if !isWs(b) {
+                    awaitingValueAfterComma = false
+                }
                 i += 1
             }
         }

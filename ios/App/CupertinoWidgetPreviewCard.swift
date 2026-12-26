@@ -332,13 +332,23 @@ struct CupertinoWidgetPreviewCard: View {
             .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
         } else {
             HStack {
-                Label(status.isMatured ? "만기 달성" : "납입 완료", systemImage: "checkmark.seal")
-                    .foregroundStyle(CupertinoPalette.green)
+                if status.isMatured {
+                    Label("만기 달성", systemImage: "checkmark.seal")
+                        .foregroundStyle(CupertinoPalette.green)
+                } else if item.monthlyAmount == 0 {
+                    Label("남은 기간 \(Format.remainingPeriod(record.today, item.maturityDate))", systemImage: "clock")
+                        .foregroundStyle(CupertinoPalette.green)
+                } else {
+                    Label("납입 완료", systemImage: "checkmark.seal")
+                        .foregroundStyle(CupertinoPalette.green)
+                }
                 Spacer(minLength: 4)
                 Text("만기일 \(Format.fullDate(item.maturityDate))")
                     .monospacedDigit()
             }
             .font(.caption.bold())
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
             .padding(10)
             .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
         }
