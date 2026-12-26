@@ -177,6 +177,7 @@ struct SavingsEditView: View {
     @State private var size = PreviewSize.medium
     @State private var confirmDelete = false
     @State private var persistenceError: String?
+    @State private var pendingErrorTask: Task<Void, Never>?
     @State private var presetsSkipped: Bool
     @State private var userEditedTaxType: Bool
     @FocusState private var rateFocused: Bool
@@ -836,7 +837,13 @@ struct SavingsEditView: View {
             .alert("적금을 삭제할까요?", isPresented: $confirmDelete) {
                 Button("삭제", role: .destructive) {
                     if !onDelete() {
-                        persistenceError = "삭제하지 못했어요"
+                        pendingErrorTask?.cancel()
+                        pendingErrorTask = Task { @MainActor in
+                            await Task.yield()
+                            guard !Task.isCancelled else { return }
+                            pendingErrorTask = nil
+                            persistenceError = "삭제하지 못했어요"
+                        }
                     }
                 }
                 Button("취소", role: .cancel) {}
@@ -851,6 +858,10 @@ struct SavingsEditView: View {
             }
             .onChange(of: today) { _, day in
                 Self.rebaseDraftIfNeeded(&draft, to: day)
+            }
+            .onDisappear {
+                pendingErrorTask?.cancel()
+                pendingErrorTask = nil
             }
             .sensoryFeedback(.selection, trigger: term)
             .sensoryFeedback(.selection, trigger: size)

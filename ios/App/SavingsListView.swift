@@ -12,6 +12,7 @@ struct SavingsListView: View {
     @State private var saves = 0
     @State private var deletes = 0
     @State private var pendingDeepLinkTask: Task<Void, Never>?
+    @State private var pendingErrorTask: Task<Void, Never>?
 
     enum DeepLinkEffect: Equatable {
         case ignored
@@ -202,7 +203,13 @@ struct SavingsListView: View {
                     if store.delete(id: item.id) {
                         deletes += 1
                     } else {
-                        persistenceError = "삭제하지 못했어요"
+                        pendingErrorTask?.cancel()
+                        pendingErrorTask = Task { @MainActor in
+                            await Task.yield()
+                            guard !Task.isCancelled else { return }
+                            pendingErrorTask = nil
+                            persistenceError = "삭제하지 못했어요"
+                        }
                     }
                 }
                 Button("취소", role: .cancel) {}
@@ -248,6 +255,8 @@ struct SavingsListView: View {
         .onDisappear {
             pendingDeepLinkTask?.cancel()
             pendingDeepLinkTask = nil
+            pendingErrorTask?.cancel()
+            pendingErrorTask = nil
         }
         .onChange(of: scenePhase) { _, phase in if phase == .active { today = .today } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in today = .today }
